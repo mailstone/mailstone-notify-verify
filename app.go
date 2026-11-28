@@ -668,23 +668,6 @@ func (a *App) SaveNotDelivered(title, filterName string) (*NotDeliveredSaved, er
 	return &NotDeliveredSaved{Path: path, Lines: n}, nil
 }
 
-// CompareOriginal asks for a file the customer kept and compares it with
-// what the opening leaf sealed.
-func (a *App) CompareOriginal(title, filterName string) (*verify.OriginalCheck, error) {
-	ws, _, err := a.workspace()
-	if err != nil {
-		return nil, err
-	}
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: title, Filters: []runtime.FileFilter{{DisplayName: filterName, Pattern: "*"}}})
-	if err != nil {
-		return nil, err
-	}
-	if path == "" {
-		return nil, errCancelled
-	}
-	return ws.CompareOriginal(path)
-}
-
 // MessagePreview returns the headers and the text of the exact message of a line.
 func (a *App) MessagePreview(msID string) (*verify.Preview, error) {
 	ws, _, err := a.workspace()

@@ -271,7 +271,7 @@ func TestSyntheticTokenNeedsItsAuthority(t *testing.T) {
 	}
 }
 
-func TestSyntheticStatsOriginalAndPreview(t *testing.T) {
+func TestSyntheticStatsAndPreview(t *testing.T) {
 	b := buildSynthetic(t, testbundle.Options{Lines: 5, Correction: true, Attachment: true})
 	w, err := Open(context.Background(), b.Dir, OpenOptions{})
 	if err != nil {
@@ -297,19 +297,6 @@ func TestSyntheticStatsOriginalAndPreview(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(string(data), "\r\n"), "\r\n")
 	if len(lines) != 2 || !strings.HasPrefix(lines[0], "Civilité;Prénom NOM;Adresse mail;ms_id;") || !strings.Contains(lines[1], "Adresse inconnue") {
 		t.Fatalf("export:\n%s", data)
-	}
-	// The customer's own copy of the address file is the one sealed.
-	oc, err := w.CompareOriginal(filepath.Join(b.Dir, "recu", "input.csv"))
-	if err != nil || !oc.MatchesInput || oc.MatchesHTML || oc.LineCount != "5" || oc.SealedInput == "" {
-		t.Fatalf("original: %v %+v", err, oc)
-	}
-	oc, _ = w.CompareOriginal(filepath.Join(b.Dir, "recu", "template.html"))
-	if oc.MatchesInput || !oc.MatchesHTML {
-		t.Fatalf("template: %+v", oc)
-	}
-	oc, _ = w.CompareOriginal(filepath.Join(b.Dir, "trees.csv"))
-	if oc.MatchesInput || oc.MatchesHTML || oc.MatchesText {
-		t.Fatalf("unrelated file matched: %+v", oc)
 	}
 	// Preview: headers and text of the first message, its attachment saved under its name.
 	p, err := w.MessagePreview(context.Background(), b.Lines[0].MsID)

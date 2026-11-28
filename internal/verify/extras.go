@@ -239,46 +239,6 @@ func (w *Workspace) WriteNotDelivered(out string) (int, error) {
 	return n, wr.Error()
 }
 
-// ------------------------------------------------------- original file
-
-// OriginalCheck compares a file the customer kept with what the opening
-// leaf sealed before the first message left.
-type OriginalCheck struct {
-	Path           string `json:"path"`
-	Size           int64  `json:"size"`
-	SHA256         string `json:"sha256"`
-	MatchesInput   bool   `json:"matchesInput"`
-	MatchesHTML    bool   `json:"matchesHtml"`
-	MatchesText    bool   `json:"matchesText"`
-	SealedAt       string `json:"sealedAt"`  // created_at of the opening leaf
-	LineCount      string `json:"lineCount"` // line_count of the opening leaf
-	SealedInputSHA string `json:"sealedInputSha"`
-	SealedInput    string `json:"sealedInput"`     // recu/input.csv when the bundle holds it
-	SealedInputLen int64  `json:"sealedInputSize"` // its size
-}
-
-// CompareOriginal hashes the file and compares it with the opening leaf.
-func (w *Workspace) CompareOriginal(path string) (*OriginalCheck, error) {
-	if w.Kind != Proof || w.Bundle == nil || w.Bundle.Opening == nil {
-		return nil, ErrNotProof
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	facts := w.Bundle.Opening.Facts
-	h := leafv.SHA256Hex(data)
-	c := &OriginalCheck{Path: path, Size: int64(len(data)), SHA256: h, MatchesInput: h == facts["input_sha256"], MatchesHTML: h == facts["html_sha256"],
-		MatchesText: h == facts["text_sha256"], SealedAt: facts["created_at"], LineCount: facts["line_count"], SealedInputSHA: facts["input_sha256"]}
-	if w.Bundle.MessagesRoot != "" {
-		p := filepath.Join(w.Bundle.MessagesRoot, bundle.ReceivedDir, "input.csv")
-		if fi, err := os.Stat(p); err == nil {
-			c.SealedInput, c.SealedInputLen = bundle.ReceivedDir+"/input.csv", fi.Size()
-		}
-	}
-	return c, nil
-}
-
 // ------------------------------------------------------ message preview
 
 // Preview is the readable part of the exact message of a line: its main

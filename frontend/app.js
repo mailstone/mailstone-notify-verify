@@ -244,8 +244,6 @@ function renderOpened() {
     $('opened-facts').innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('');
     $('fingerprint-block').hidden = !o.isZip;
     $('guide-block').hidden = !(isProof && o.hasGuide);
-    $('orig-block').hidden = !isProof;
-    $('orig-result').textContent = ''; $('orig-result').className = 'fingerprint-result'; $('orig-detail').textContent = '';
     $('fingerprint-input').value = ''; $('fingerprint-result').textContent = ''; $('fingerprint-result').className = 'fingerprint-result';
     const files = o.files || [];
     $('opened-files-summary').textContent = t('opened.files', { n: fmtNum(files.length) });
@@ -613,20 +611,6 @@ async function exportNotDelivered() {
         toast(t('stats.exported', { n: fmtNum(r.lines), path: r.path }), { path: r.path });
     } catch (e) { fail(e, t('journal.a.saveCsv')); }
 }
-async function compareOriginal() {
-    try {
-        const r = await Go().CompareOriginal(t('dialog.original'), t('filter.any'));
-        const el = $('orig-result');
-        const match = r.matchesInput || r.matchesHtml || r.matchesText;
-        el.className = 'fingerprint-result ' + (match ? 'ok' : 'ko');
-        el.textContent = match ? t('fp.match') : t('fp.mismatch');
-        let text = r.matchesInput ? t('orig.match', { date: fmtDate(r.sealedAt), n: fmtNum(r.lineCount) }) : r.matchesHtml ? t('orig.matchHtml') : r.matchesText ? t('orig.matchText') : t('orig.mismatch');
-        text += ' ' + t('orig.yours', { size: fmtBytes(r.size), hash: short(r.sha256, 16) });
-        if (!match && r.sealedInput) text += ' ' + t('orig.sealed', { file: r.sealedInput, size: fmtBytes(r.sealedInputSize), hash: short(r.sealedInputSha, 16) });
-        $('orig-detail').textContent = text;
-        journalAdd('original', `${r.path} · ${match ? t('fp.match') : t('fp.mismatch')}`, match);
-    } catch (e) { fail(e, t('orig.title')); }
-}
 function renderPreview() {
     const r = state.line, p = state.preview;
     const block = $('msg-block');
@@ -735,7 +719,6 @@ async function init() {
     $('open-guide').onclick = () => Go().OpenGuide().catch((e) => fail(e, t('adv.openGuide')));
     $('token-choose').onclick = checkToken;
     $('export-notdelivered').onclick = exportNotDelivered;
-    $('orig-choose').onclick = compareOriginal;
     $('export-journal-txt').onclick = () => exportJournal('txt');
     $('export-journal-json').onclick = () => exportJournal('json');
     document.addEventListener('languagechange', renderAll);

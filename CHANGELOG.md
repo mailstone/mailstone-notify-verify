@@ -26,8 +26,6 @@ Première version de recette de l'application de bureau, et reprise de la comman
 - **Résultat par destinataire** après la vérification : destinataires, acheminés, non remis, par statut (par domaine en mode
   avancé), et **export des non remis** au format du fichier de résultat, colonnes du client puis les nôtres : la liste des
   destinataires à joindre autrement.
-- **Comparer avec votre fichier d'origine** : la copie gardée par le client est comparée à l'empreinte scellée avant le
-  premier envoi ; le fichier scellé est nommé quand elle diffère (adresses corrigées avant l'envoi).
 - **Message tel qu'envoyé** dans la fiche d'un destinataire : en-têtes et texte du message reconstitué, jamais de rendu
   HTML ; pièces jointes listées et enregistrables sous leur nom d'origine, empreinte vérifiée.
 - **Vérifier un jeton d'horodatage** (mode avancé) : un fichier `.tsr` au choix, autorité, date, empreinte couverte,
