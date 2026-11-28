@@ -1,0 +1,117 @@
+# Builds everything a release publishes on every version tag and attaches it
+# to a GitHub release:
+#
+#   Ubuntu 22.04  the Linux desktop binary (WebKitGTK 4.1), the command for the
+#                 five targets and the Debian package; the Windows desktop
+#                 binary (cross-compiled: go-webview2 needs no C toolchain) and
+#                 the .msi installer (wixl, msitools);
+#   macOS 15      the universal application and its disk image (Cocoa + cgo
+#                 cannot be cross-compiled from Linux).
+#
+# Ubuntu 22.04 is the oldest system the Linux binary targets, so its glibc is
+# the floor the package declares. The release job gathers dist/ of the three
+# jobs, adds THIRD-PARTY-NOTICES.md, writes SHA256SUMS over everything and
+# takes the notes from the CHANGELOG section of the version. Actions are
+# pinned by commit (the tag is in the comment). workflow_dispatch builds
+# without releasing, to try the chain on a branch.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - name: Dépendances Linux (GTK 3, WebKitGTK 4.1, dpkg-deb, binutils)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev dpkg-dev binutils
+      - name: Version cohérente (wails.json, CHANGELOG, étiquette)
+        run: make check-version
+      - name: Mentions des tiers à jour
+        run: scripts/mentions-tiers.sh --verifier
+      - name: Tests
+        run: make test
+      - name: Application Linux, commande pour les cinq cibles, paquet Debian
+        run: make build-linux cli deb
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux
+          path: dist/
+          if-no-files-found: error
+
+  windows:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - name: Dépendances (msitools, wixl, olefile)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends msitools wixl python3-olefile
+      - name: Application Windows et installeur
+        run: make build-windows msi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          path: dist/
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+      - name: Application macOS universelle et image disque
+        run: make build-darwin dmg
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: macos
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: [linux, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Mentions des tiers et SHA256SUMS
+        run: |
+          cp THIRD-PARTY-NOTICES.md dist/
+          cd dist && ls | LC_ALL=C sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS
+      - name: Notes de version depuis le CHANGELOG
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          awk -v v="$v" '/^## \[/ { p = index($0, "## [" v "]") == 1; next } p' CHANGELOG.md > notes.md
+          test -s notes.md || echo "Voir CHANGELOG.md." > notes.md
+          cat notes.md
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          name: MailStone Notify Verify ${{ github.ref_name }}
+          body_path: notes.md
+          files: dist/*
+          fail_on_unmatched_files: true

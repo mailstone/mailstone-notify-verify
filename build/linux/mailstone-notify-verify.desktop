@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=MailStone Notify Verify
+Comment=Vérifier un dossier de preuve MailStone Notify, hors ligne
+Comment[en]=Verify a MailStone Notify proof bundle, offline
+Exec=msn-verify-desktop %f
+Icon=mailstone-notify-verify
+Terminal=false
+Categories=Utility;Security;
+Keywords=MailStone;preuve;proof;vérification;verification;
+MimeType=application/zip;
+StartupWMClass=mailstone-notify-verify

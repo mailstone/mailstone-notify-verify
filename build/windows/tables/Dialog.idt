@@ -1,0 +1,11 @@
+Dialog	HCentering	VCentering	Width	Height	Attributes	Title	Control_First	Control_Default	Control_Cancel
+s72	i2	i2	i2	i2	I4	L128	s50	S50	S50
+Dialog	Dialog
+WelcomeDlg	50	50	340	200	7	[ProductName] [ProductVersion]	Install	Install	Cancel
+MaintenanceDlg	50	50	340	200	7	[ProductName] [ProductVersion]	Repair	Repair	Cancel
+ProgressDlg	50	50	340	200	5	[ProductName] [ProductVersion]	Cancel	Cancel	Cancel
+CancelDlg	50	10	260	85	3	[ProductName] [ProductVersion]	No	No	No
+ExitDialog	50	50	340	200	7	[ProductName] [ProductVersion]	Finish	Finish	Finish
+FatalError	50	50	340	200	7	[ProductName] [ProductVersion]	Finish	Finish	Finish
+UserExit	50	50	340	200	7	[ProductName] [ProductVersion]	Finish	Finish	Finish
+ErrorDlg	50	10	270	105	65539	[ProductName] [ProductVersion]	ErrorText		

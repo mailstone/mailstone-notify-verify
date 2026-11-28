@@ -1,0 +1,5 @@
+TextStyle	FaceName	Size	Color	StyleBits
+s72	s32	i2	I4	I2
+TextStyle	TextStyle
+DlgFont9	Segoe UI	9		
+DlgFontBold11	Segoe UI	11		1

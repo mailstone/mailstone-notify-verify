@@ -1,0 +1,64 @@
+Dialog_	Control	Type	X	Y	Width	Height	Attributes	Property	Text	Control_Next	Help
+s72	s50	s20	i2	i2	i2	i2	I4	S50	L0	S50	L50
+Control	Dialog_	Control
+WelcomeDlg	Icon	Icon	20	18	24	24	5242883		VerifyIcon		
+WelcomeDlg	Title	Text	55	20	265	16	3		{\DlgFontBold11}Installation de MailStone Notify Verify		
+WelcomeDlg	Body	Text	55	42	265	22	3		Cet assistant installe MailStone Notify Verify sur cet ordinateur, pour tous les utilisateurs :		
+WelcomeDlg	Item1	Text	55	66	265	12	3		•  le programme, dans Program Files ;		
+WelcomeDlg	Item2	Text	55	78	265	12	3		•  son raccourci dans le menu Démarrer ;		
+WelcomeDlg	Item3	Text	55	90	265	22	3		•  la licence MIT et les mentions des composants tiers, à côté du programme.		
+WelcomeDlg	Note	Text	55	114	265	12	3		Windows demandera l'autorisation d'un administrateur.		
+WelcomeDlg	Upgrade	Text	55	134	265	14	3		La version déjà installée sera remplacée.		
+WelcomeDlg	BottomLine	Line	0	160	340	0	1				
+WelcomeDlg	Install	PushButton	200	172	60	17	3		Installer	Cancel	
+WelcomeDlg	Cancel	PushButton	264	172	56	17	3		Annuler	Install	
+MaintenanceDlg	Icon	Icon	20	18	24	24	5242883		VerifyIcon		
+MaintenanceDlg	Title	Text	55	20	265	16	3		{\DlgFontBold11}MailStone Notify Verify est déjà installé		
+MaintenanceDlg	Body	Text	55	42	265	22	3		Réparer réinstalle le programme et son raccourci du menu Démarrer.		
+MaintenanceDlg	Body2	Text	55	68	265	22	3		Désinstaller retire tout cela ; les réglages de chaque utilisateur sont conservés.		
+MaintenanceDlg	BottomLine	Line	0	160	340	0	1				
+MaintenanceDlg	Repair	PushButton	128	172	62	17	3		Réparer	Remove	
+MaintenanceDlg	Remove	PushButton	194	172	66	17	3		Désinstaller	Cancel	
+MaintenanceDlg	Cancel	PushButton	264	172	56	17	3		Annuler	Repair	
+ProgressDlg	Icon	Icon	20	18	24	24	5242883		VerifyIcon		
+ProgressDlg	Title	Text	55	20	265	16	3		{\DlgFontBold11}Installation de MailStone Notify Verify		
+ProgressDlg	TitleRemove	Text	55	20	265	16	3		{\DlgFontBold11}Désinstallation de MailStone Notify Verify		
+ProgressDlg	Body	Text	55	42	265	22	3		Veuillez patienter. Windows demande d'abord l'autorisation d'un administrateur.		
+ProgressDlg	ActionText	Text	55	98	265	12	3				
+ProgressDlg	ProgressBar	ProgressBar	55	114	265	10	65537		Progression		
+ProgressDlg	BottomLine	Line	0	160	340	0	1				
+ProgressDlg	Cancel	PushButton	264	172	56	17	3		Annuler	Cancel	
+CancelDlg	Icon	Icon	15	15	24	24	5242883		VerifyIcon		
+CancelDlg	Text	Text	48	15	197	30	3		Voulez-vous vraiment interrompre ? MailStone Notify Verify ne sera pas modifié.		
+CancelDlg	No	PushButton	132	57	56	17	3		Non	Yes	
+CancelDlg	Yes	PushButton	72	57	56	17	3		Oui	No	
+ExitDialog	Icon	Icon	20	18	24	24	5242883		VerifyIcon		
+ExitDialog	Title	Text	55	20	265	16	3		{\DlgFontBold11}MailStone Notify Verify est installé		
+ExitDialog	TitleRemove	Text	55	20	265	16	3		{\DlgFontBold11}MailStone Notify Verify a été désinstallé		
+ExitDialog	Body	Text	55	42	265	12	3		Vous le trouverez dans le menu Démarrer.		
+ExitDialog	Body2	Text	55	58	265	36	3		Déposez une archive de preuve sur sa fenêtre pour la vérifier : tout se passe sur cet ordinateur, rien n'en sort.		
+ExitDialog	BodyRemove	Text	55	42	265	22	3		Le programme et son raccourci ont été retirés.		
+ExitDialog	BodyRemove2	Text	55	68	265	22	3		Les réglages de chaque utilisateur sont conservés.		
+ExitDialog	BottomLine	Line	0	160	340	0	1				
+ExitDialog	Finish	PushButton	264	172	56	17	3		Terminer	Finish	
+FatalError	Icon	Icon	20	18	24	24	5242883		VerifyIcon		
+FatalError	Title	Text	55	20	265	16	3		{\DlgFontBold11}L'installation a échoué		
+FatalError	TitleRemove	Text	55	20	265	16	3		{\DlgFontBold11}La désinstallation a échoué		
+FatalError	Body	Text	55	42	265	12	3		L'ordinateur a été remis dans son état précédent.		
+FatalError	Body2	Text	55	58	265	22	3		Relancez l'opération ; si l'erreur se répète, contactez l'équipe MailStone.		
+FatalError	BottomLine	Line	0	160	340	0	1				
+FatalError	Finish	PushButton	264	172	56	17	3		Fermer	Finish	
+UserExit	Icon	Icon	20	18	24	24	5242883		VerifyIcon		
+UserExit	Title	Text	55	20	265	16	3		{\DlgFontBold11}Opération annulée		
+UserExit	Body	Text	55	42	265	22	3		MailStone Notify Verify n'a pas été modifié : l'ordinateur est dans son état précédent.		
+UserExit	BottomLine	Line	0	160	340	0	1				
+UserExit	Finish	PushButton	264	172	56	17	3		Fermer	Finish	
+ErrorDlg	Icon	Icon	15	15	24	24	5242883		VerifyIcon		
+ErrorDlg	ErrorText	Text	48	15	205	60	3		Information	ErrorText	
+ErrorDlg	Y	PushButton	100	80	56	17	3		Oui		
+ErrorDlg	A	PushButton	100	80	56	17	3		Abandonner		
+ErrorDlg	N	PushButton	100	80	56	17	3		Non		
+ErrorDlg	C	PushButton	156	80	56	17	3		Annuler		
+ErrorDlg	I	PushButton	156	80	56	17	3		Ignorer		
+ErrorDlg	O	PushButton	156	80	56	17	3		OK		
+ErrorDlg	R	PushButton	212	80	56	17	3		Réessayer		

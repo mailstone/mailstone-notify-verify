@@ -1,0 +1,14 @@
+Dialog_	Control_	Action	Condition
+s72	s50	s50	s255
+ControlCondition	Dialog_	Control_	Action	Condition
+WelcomeDlg	Upgrade	Hide	NOT WIX_UPGRADE_DETECTED
+ProgressDlg	Title	Hide	REMOVE~="ALL"
+ProgressDlg	TitleRemove	Hide	NOT REMOVE~="ALL"
+ExitDialog	Title	Hide	REMOVE~="ALL"
+ExitDialog	TitleRemove	Hide	NOT REMOVE~="ALL"
+ExitDialog	Body	Hide	REMOVE~="ALL"
+ExitDialog	Body2	Hide	REMOVE~="ALL"
+ExitDialog	BodyRemove	Hide	NOT REMOVE~="ALL"
+ExitDialog	BodyRemove2	Hide	NOT REMOVE~="ALL"
+FatalError	Title	Hide	REMOVE~="ALL"
+FatalError	TitleRemove	Hide	NOT REMOVE~="ALL"

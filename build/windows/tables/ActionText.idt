@@ -1,0 +1,22 @@
+Action	Description	Template
+s72	L128	L128
+ActionText	Action
+CostInitialize	Calcul de l'espace nécessaire	
+FileCost	Calcul de l'espace nécessaire	
+CostFinalize	Calcul de l'espace nécessaire	
+InstallValidate	Validation de l'installation	
+InstallInitialize	Préparation	
+RemoveExistingProducts	Retrait de la version précédente	
+ProcessComponents	Mise à jour des composants	
+UnpublishFeatures	Retrait des fonctionnalités	
+RemoveRegistryValues	Mise à jour du registre	
+RemoveShortcuts	Suppression du raccourci	
+RemoveFiles	Suppression des fichiers	
+InstallFiles	Copie des fichiers	
+CreateShortcuts	Création du raccourci du menu Démarrer	
+WriteRegistryValues	Mise à jour du registre	
+RegisterUser	Enregistrement de l'utilisateur	
+RegisterProduct	Enregistrement du produit	
+PublishFeatures	Publication des fonctionnalités	
+PublishProduct	Publication du produit	
+InstallFinalize	Finalisation	

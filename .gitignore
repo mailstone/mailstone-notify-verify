@@ -6,3 +6,4 @@
 msn-verify-*.eml
 msn-verify-*.pdf
 /.tools/
+__pycache__/

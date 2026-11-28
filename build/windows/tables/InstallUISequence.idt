@@ -1,0 +1,17 @@
+Action	Condition	Sequence
+s72	S255	I2
+InstallUISequence	Action
+FindRelatedProducts		25
+LaunchConditions		100
+ValidateProductID		700
+CostInitialize		800
+FileCost		900
+CostFinalize		1000
+MigrateFeatureStates		1200
+WelcomeDlg	NOT Installed	1210
+MaintenanceDlg	Installed AND NOT RESUME AND NOT Preselected	1220
+ProgressDlg		1280
+ExecuteAction		1300
+ExitDialog		-1
+UserExit		-2
+FatalError		-3

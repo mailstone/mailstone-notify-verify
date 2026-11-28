@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Windows installer of MailStone Notify Verify, built on Linux by wixl
+  (msitools) from scripts/build-msi.sh, which defines Version, ProductCode,
+  Exe and Icon.
+
+  Per machine (Program Files, elevation at installation): the program with
+  its licence and the notices of the third-party components, and its Start
+  menu shortcut. No file association and no registry key beyond the ones
+  Windows Installer writes for the product. A newer version replaces the
+  installed one (same UpgradeCode); "Apps & features" removes everything.
+
+  wixl knows no dialog: the user interface (welcome, progress, "MailStone
+  Notify Verify est installé", repair or remove when installed, errors) is
+  written as tables in build/windows/tables/*.idt, which scripts/build-msi.sh
+  imports into the package after wixl. Those dialogs use the font and the
+  error dialog declared below.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductCode)"
+           Name="MailStone Notify Verify"
+           Manufacturer="MailStone"
+           Version="$(var.Version)"
+           Language="1036"
+           Codepage="1252"
+           UpgradeCode="A23FFD60-C0D4-41E0-8340-8865D7231FF6">
+
+    <!-- The x64 platform comes from the wixl command line (- -arch x64). -->
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             Manufacturer="MailStone"
+             Description="MailStone Notify Verify $(var.Version)"
+             Comments="Verification des dossiers de preuve MailStone Notify"
+             Languages="1036"
+             SummaryCodepage="1252"/>
+
+    <Media Id="1" Cabinet="verify.cab" EmbedCab="yes"/>
+
+    <!-- Per machine, for every user. -->
+    <Property Id="ALLUSERS" Value="1"/>
+    <Icon Id="verify.ico" SourceFile="$(var.Icon)"/>
+    <!-- The same icon for the Icon controls of the dialogs (Binary table). -->
+    <Binary Id="VerifyIcon" SourceFile="$(var.Icon)"/>
+    <Property Id="ARPPRODUCTICON" Value="verify.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://www.mailstone.fr"/>
+    <Property Id="ARPHELPLINK" Value="https://github.com/mailstone/mailstone-notify-verify"/>
+    <Property Id="ARPNOMODIFY" Value="1"/>
+    <Property Id="DefaultUIFont" Value="DlgFont9"/>
+    <Property Id="ErrorDialog" Value="ErrorDlg"/>
+    <!-- wixl itself declares SecureCustomProperties for the two properties
+         of MajorUpgrade, which the elevated part of the installation needs. -->
+
+    <MajorUpgrade DowngradeErrorMessage="Une version plus récente de MailStone Notify Verify est déjà installée."/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="MailStone Notify Verify">
+
+          <Component Id="Program" Guid="BD953911-ED0B-4D06-972A-0284B88BFC2C" Win64="yes">
+            <File Id="VerifyExe" Name="msn-verify-desktop.exe" Source="$(var.Exe)" KeyPath="yes"/>
+            <!-- The licence and the notices of the third-party components, next to the program. -->
+            <File Id="VerifyLicense" Name="LICENSE.txt" Source="LICENSE.txt"/>
+            <File Id="VerifyNotices" Name="THIRD-PARTY-NOTICES.txt" Source="THIRD-PARTY-NOTICES.txt"/>
+            <!-- Target given explicitly: a plain shortcut to the program (wixl
+                 would otherwise advertise the feature). Its icon is the one
+                 of the executable. -->
+            <Shortcut Id="StartMenuShortcut"
+                      Directory="ProgramMenuFolder"
+                      Name="MailStone Notify Verify"
+                      Description="Vérification des dossiers de preuve MailStone Notify"
+                      Target="[INSTALLDIR]msn-verify-desktop.exe"
+                      WorkingDirectory="INSTALLDIR"/>
+          </Component>
+
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder"/>
+    </Directory>
+
+    <Feature Id="Complete" Title="MailStone Notify Verify" Level="1">
+      <ComponentRef Id="Program"/>
+    </Feature>
+
+  </Product>
+</Wix>

@@ -34,9 +34,9 @@ Le fichier `GUIDE-TECHNIQUE.md`, écrit dans chaque archive de preuve, décrit l
 
 ### Installer
 
-Application de bureau : un exécutable par système (`msn-verify-desktop-linux-amd64`, `msn-verify-desktop-windows-amd64.exe`, image disque macOS), sans installation. Sous Linux, la bibliothèque WebKitGTK 4.1 doit être présente (paquet `libwebkit2gtk-4.1-0`) ; sous Windows, WebView2 l'est sur Windows 10 et 11 à jour. Construction : `make build-linux`, `make build-windows` (CLI Wails construite par `make tools`).
+Application de bureau : chaque [release](../../releases) publie un paquet Debian/Ubuntu `mailstone-notify-verify_<version>_amd64.deb` (application et commande, menu des applications, « Ouvrir avec » des archives zip), un installeur Windows `mailstone-notify-verify-<version>-x64.msi` (par machine, menu Démarrer) et une image disque macOS `mailstone-notify-verify-<version>-macos.dmg` (exécutable universel, signature ad hoc : clic droit puis « Ouvrir » au premier lancement), ainsi que les exécutables seuls, sans installation (`msn-verify-desktop-linux-amd64`, `msn-verify-desktop-windows-amd64.exe`). Sous Linux, la bibliothèque WebKitGTK 4.1 doit être présente (paquet `libwebkit2gtk-4.1-0`, que le paquet `.deb` déclare) ; sous Windows, WebView2 l'est sur Windows 10 et 11 à jour. Exécutables et installeurs ne sont pas encore signés : Windows affiche un avertissement SmartScreen (« Informations complémentaires », puis « Exécuter quand même »). Comparez l'empreinte du fichier reçu au `SHA256SUMS` de la release ; l'écran « À propos » affiche celle de l'exécutable en cours.
 
-Ligne de commande : un seul fichier exécutable par système, sans installation ni dépendance : Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Les exécutables sont publiés dans les [releases](../../releases) de ce dépôt avec leurs empreintes `SHA256SUMS` ; en attendant la première release, construisez-les depuis les sources :
+Ligne de commande : un seul fichier exécutable par système, sans installation ni dépendance : Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64), publié dans la même release (`msn-verify-<système>-<architecture>`) ; ou depuis les sources :
 
 ```
 go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
@@ -103,15 +103,23 @@ internal/bundle/        lecture du dossier de preuve et contrôles (feuilles, ar
 internal/leafv/ merklev/ msgv/ tsav/ sealv/ stellarv/   feuilles, Merkle, messages, RFC 3161, cachet PDF, Horizon
 internal/pdfv/          procès-verbal et document de preuve
 scripts/mentions-tiers.sh   régénère THIRD-PARTY-NOTICES.md
+scripts/build-deb.sh, build-msi.sh, build-dmg.sh   paquet Debian, installeur Windows (wixl), image disque macOS
+.github/workflows/      ci.yml (tests à chaque poussée), release.yml (release GitHub sur une étiquette v*)
 ```
 
 Tests : `make test` rejoue la chaîne complète sur un dossier de preuve synthétique construit par les tests (`internal/testbundle`, adresses `example.test`, autorité d'horodatage de test reconnue par le processus de test seulement) : dossier conforme, cinq altérations refusées, archive zip, commande ; `MSNV_REAL_BUNDLE=<dossier>` rejoue aussi sur un dossier réel. La commande ne dépend d'aucune bibliothèque graphique et se compile sans cgo pour les cinq cibles ; seule l'application de bureau a besoin de GTK et WebKitGTK sous Linux.
+
+### Construire et publier
+
+`make build-linux`, `make build-windows` (compilation croisée depuis Linux), `make cli` (les cinq exécutables de la commande), `make deb` (dpkg-deb), `make msi` (paquets `wixl`, `msitools` et `python3-olefile` d'Ubuntu 22.04), `make build-darwin` puis `make dmg` sur un Mac ; `make build-all` enchaîne tout sauf macOS et écrit `SHA256SUMS` dans `dist/`. La CLI Wails vient de `make tools` (`ci/wails-cli`). La version s'écrit à un seul endroit, `info.productVersion` de `wails.json` ; `make check-version` vérifie que `CHANGELOG.md` et l'étiquette git la portent.
+
+Chaque étiquette `vX.Y.Z` poussée déclenche `.github/workflows/release.yml` : construction sur Ubuntu 22.04 (Linux, Windows, installeurs) et macOS 15 (image disque), mentions des tiers vérifiées, `SHA256SUMS` sur l'ensemble, release GitHub dont les notes sont la section correspondante du `CHANGELOG.md`. `.github/workflows/ci.yml` rejoue vérification de version, mentions des tiers, `go vet` et tests à chaque poussée. Les actions GitHub sont épinglées par empreinte de commit.
 
 ### Mentions des tiers, sécurité, licence
 
 `THIRD-PARTY-NOTICES.md` liste les modules Go compilés dans les exécutables livrés, avec le texte de leur licence ; il est livré avec eux. Après un changement de dépendance, lancez `scripts/mentions-tiers.sh` et validez le fichier ; la construction de release lance `scripts/mentions-tiers.sh --verifier` et échoue s'il n'est plus à jour.
 
-Pour signaler une faiblesse de l'outil, écrivez à `contact@mailstone.fr` plutôt que d'ouvrir un ticket public.
+Pour signaler une faiblesse de l'outil, écrivez à `contact@mailstone.fr` plutôt que d'ouvrir un ticket public (`SECURITY.md`).
 
 Publié sous licence **MIT** (fichier `LICENSE`) : un outil de vérification remis à des tiers doit pouvoir être lu, compilé et audité par eux.
 
@@ -140,9 +148,9 @@ At closing, MailStone Notify hands over two archives, named after the campaign i
 
 ### Install
 
-Desktop application: one executable per system (`msn-verify-desktop-linux-amd64`, `msn-verify-desktop-windows-amd64.exe`, macOS disk image), no installation. On Linux the WebKitGTK 4.1 library must be present (`libwebkit2gtk-4.1-0` package); on Windows, WebView2 is there on up-to-date Windows 10 and 11. Build: `make build-linux`, `make build-windows` (Wails CLI built by `make tools`).
+Desktop application: every [release](../../releases) publishes a Debian/Ubuntu package `mailstone-notify-verify_<version>_amd64.deb` (application and command, application menu, "Open with" of zip archives), a Windows installer `mailstone-notify-verify-<version>-x64.msi` (per machine, Start menu) and a macOS disk image `mailstone-notify-verify-<version>-macos.dmg` (universal executable, ad hoc signature: right-click then "Open" the first time), as well as the bare executables, no installation (`msn-verify-desktop-linux-amd64`, `msn-verify-desktop-windows-amd64.exe`). On Linux the WebKitGTK 4.1 library must be present (`libwebkit2gtk-4.1-0` package, declared by the `.deb`); on Windows, WebView2 is there on up-to-date Windows 10 and 11. Executables and installers are not signed yet: Windows shows a SmartScreen warning ("More info", then "Run anyway"). Compare the digest of the file you received with the `SHA256SUMS` of the release; the "About" screen shows the digest of the running executable.
 
-Command: one executable per system, no installation, no dependency: Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Executables are published in the [releases](../../releases) of this repository with their `SHA256SUMS`; until the first release, build from source:
+Command: one executable per system, no installation, no dependency: Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64), published in the same release (`msn-verify-<system>-<architecture>`); or from source:
 
 ```
 go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
@@ -194,14 +202,22 @@ internal/bundle/        reading the proof bundle and its checks (leaves, trees, 
 internal/leafv/ merklev/ msgv/ tsav/ sealv/ stellarv/   leaves, Merkle, messages, RFC 3161, PDF seal, Horizon
 internal/pdfv/          procès-verbal and proof document
 scripts/mentions-tiers.sh   regenerates THIRD-PARTY-NOTICES.md
+scripts/build-deb.sh, build-msi.sh, build-dmg.sh   Debian package, Windows installer (wixl), macOS disk image
+.github/workflows/      ci.yml (tests on every push), release.yml (GitHub release on a v* tag)
 ```
 
 Tests: `make test` replays the whole chain on a synthetic proof bundle built by the tests (`internal/testbundle`, `example.test` addresses, a test timestamping authority trusted by the test process only): compliant bundle, five tamperings refused, zip archive, command; `MSNV_REAL_BUNDLE=<folder>` also replays on a real bundle. The command depends on no graphical library and builds without cgo for the five targets; only the desktop application needs GTK and WebKitGTK on Linux.
+
+### Build and release
+
+`make build-linux`, `make build-windows` (cross-compiled from Linux), `make cli` (the five command executables), `make deb` (dpkg-deb), `make msi` (Ubuntu 22.04 packages `wixl`, `msitools` and `python3-olefile`), `make build-darwin` then `make dmg` on a Mac; `make build-all` chains everything but macOS and writes `SHA256SUMS` in `dist/`. The Wails CLI comes from `make tools` (`ci/wails-cli`). The version is written in one place, `info.productVersion` of `wails.json`; `make check-version` checks that `CHANGELOG.md` and the git tag carry it.
+
+Every pushed `vX.Y.Z` tag triggers `.github/workflows/release.yml`: builds on Ubuntu 22.04 (Linux, Windows, installers) and macOS 15 (disk image), third-party notices checked, `SHA256SUMS` over everything, a GitHub release whose notes are the matching section of `CHANGELOG.md`. `.github/workflows/ci.yml` replays the version check, the notices, `go vet` and the tests on every push. GitHub actions are pinned by commit digest.
 
 ### Third-party notices, security, licence
 
 `THIRD-PARTY-NOTICES.md` lists the Go modules compiled into the released binaries, with the text of their licences, and ships with them. After a dependency change, run `scripts/mentions-tiers.sh` and commit the file; the release build runs `scripts/mentions-tiers.sh --verifier` and fails when it is out of date.
 
-To report a weakness of the tool, write to `contact@mailstone.fr` rather than opening a public issue.
+To report a weakness of the tool, write to `contact@mailstone.fr` rather than opening a public issue (`SECURITY.md`).
 
 Released under the **MIT** licence (`LICENSE` file): a verification tool handed to third parties must be readable, buildable and auditable by them.

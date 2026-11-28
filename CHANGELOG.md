@@ -58,6 +58,15 @@ de novembre 2026 (7 182 destinataires), et reprise de la commande dans ce dépô
   rejoue la chaîne complète (conforme, cinq altérations refusées, archive zip, commande) sans donnée réelle ni réseau.
 - Recherche d'un destinataire : la colonne « Trouvé dans » dit où le texte cherché a été trouvé, surligné.
 - Moteur commun `internal/verify`, partagé par la commande et l'application.
+- **Installeurs** : paquet Debian/Ubuntu `.deb` (application et commande, menu des applications, « Ouvrir avec » des
+  archives zip, dépendances déclarées), installeur Windows `.msi` (par machine, menu Démarrer, assistant en français,
+  construit sous Linux avec wixl), image disque macOS `.dmg` (exécutable universel, signature ad hoc) ; `make build-all`.
+- **Release GitHub Actions** (`release.yml`) sur chaque étiquette `v*` : construction sur Ubuntu 22.04 et macOS 15,
+  mentions des tiers vérifiées, `SHA256SUMS` sur l'ensemble, notes tirées de ce journal ; `ci.yml` (version, mentions,
+  vet, tests) à chaque poussée ; actions épinglées par commit.
+- **Mentions des tiers** étendues à l'application de bureau (Wails, go-webview2 et leurs dépendances) et aux composants
+  du système appelés sans être distribués (WebKitGTK, WebView2, WebKit).
+- `SECURITY.md` : comment signaler une faiblesse, périmètre, versions corrigées.
 
 ### Modifié
 

@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # mentions-tiers.sh — (re)génère THIRD-PARTY-NOTICES.md : les composants de
-# tiers livrés avec msn-verify (modules Go compilés dans les cinq exécutables,
-# bibliothèque standard de Go), leur licence, leurs sources et le texte de
-# chaque licence (Redmine #651 ; même outil que MailStone Signer et Trace Sync).
+# tiers livrés avec MailStone Notify Verify (modules Go compilés dans les cinq
+# exécutables de la commande msn-verify et dans l'application de bureau
+# msn-verify-desktop pour Linux, Windows et macOS, bibliothèque standard de
+# Go), leur licence, leurs sources et le texte de chaque licence (même outil
+# que MailStone Signer et Trace Sync).
 #
 #   scripts/mentions-tiers.sh             régénère THIRD-PARTY-NOTICES.md
 #   scripts/mentions-tiers.sh --verifier  vérifie que le fichier est à jour (code 1 sinon)
 #
 # La liste des modules est celle des paquets réellement compilés pour chaque
 # plateforme livrée (`go list -deps ./cmd/msn-verify`, cgo inactif comme dans
-# la chaîne de livraison) : un module présent dans go.mod mais jamais compilé
-# n'est pas distribué. Échoue si un module n'a pas de fichier de licence
+# la chaîne de livraison ; `go list -deps .` pour l'application de bureau, cgo
+# actif et étiquette webkit2_41 sous Linux) : un module présent dans go.mod
+# mais jamais compilé n'est pas distribué. Les composants du système que
+# l'application appelle sans les distribuer (WebKitGTK, WebView2, WebKit) sont
+# nommés dans le texte, pas dans la table. Échoue si un module n'a pas de fichier de licence
 # reconnu, ou s'il est sous une licence copyleft forte (GPL, LGPL, AGPL) : c'est
 # le contrôle de la mesure A.5.32 (INV-LIC-001 §5.2) pour cet outil.
 #
@@ -25,12 +30,20 @@ VERIFIER=0
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 echo "== Modules compilés (Linux, macOS, Windows)" >&2
-# Mêmes cibles et cgo inactif que la chaîne de livraison.
-for cible in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
-  CGO_ENABLED=0 GOOS=${cible%/*} GOARCH=${cible#*/} GOFLAGS="-mod=mod -buildvcs=false" go list -deps \
-    -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{if .Replace}}local{{else}}proxy{{end}}{{end}}{{end}}' ./cmd/msn-verify \
-    | sort -u | sed "s|\$| $cible|"
-done | sort | awk '{ k=$1" "$2" "$3; if (k in p) p[k]=p[k]", "$4; else p[k]=$4 } END { for (k in p) print k, p[k] }' \
+FMT='{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{if .Replace}}local{{else}}proxy{{end}}{{end}}{{end}}'
+{
+  # La commande : mêmes cibles et cgo inactif que la chaîne de livraison.
+  for cible in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+    CGO_ENABLED=0 GOOS=${cible%/*} GOARCH=${cible#*/} GOFLAGS="-mod=mod -buildvcs=false" go list -deps \
+      -f "$FMT" ./cmd/msn-verify | sort -u | sed "s|\$| $cible|"
+  done
+  # L'application de bureau (paquet racine) : WebKitGTK 4.1 sous Linux (cgo), WebView2 sous Windows, WebKit sous macOS.
+  for cible in linux/amd64 windows/amd64 darwin/amd64 darwin/arm64; do
+    tags=""; [ "$cible" = linux/amd64 ] && tags="-tags webkit2_41"
+    CGO_ENABLED=1 GOOS=${cible%/*} GOARCH=${cible#*/} GOFLAGS="-mod=mod -buildvcs=false" go list -deps $tags \
+      -f "$FMT" . | sort -u | sed "s|\$| $cible|"
+  done
+} | sort | awk '{ k=$1" "$2" "$3; if (k in p) p[k]=p[k]", "$4; else p[k]=$4 } END { for (k in p) print k, p[k] }' \
   | sort > "$T/mods"
 
 licence_de() {   # $1 = fichier → identifiant SPDX, ou "?"
@@ -94,20 +107,23 @@ done < "$T/mods"
 
 {
   cat <<'EOF'
-# Composants de tiers — msn-verify
+# Composants de tiers — MailStone Notify Verify
 
 Fichier généré par `scripts/mentions-tiers.sh` : ne pas l'éditer à la main.
 
-msn-verify, l'outil de vérification des preuves de MailStone Notify, est
-publié par MailStone sous licence MIT (fichier `LICENSE` du dépôt). Il intègre
-les composants de tiers ci-dessous, chacun sous sa propre licence, que la
-présente notice ne restreint en rien. Ce fichier est livré avec les
-exécutables, à côté de `SHA256SUMS`.
+MailStone Notify Verify, l'outil de vérification des dossiers de preuve de
+MailStone Notify (la commande `msn-verify` et l'application de bureau
+`msn-verify-desktop`), est publié par MailStone sous licence MIT (fichier
+`LICENSE` du dépôt). Il intègre les composants de tiers ci-dessous, chacun sous
+sa propre licence, que la présente notice ne restreint en rien. Ce fichier est
+livré avec les exécutables et les installeurs, à côté de `SHA256SUMS`.
 
 ## Modules Go
 
-Seuls les modules réellement compilés dans les exécutables livrés sont listés
-(Linux amd64 et arm64, macOS amd64 et arm64, Windows amd64).
+Seuls les modules réellement compilés dans les exécutables livrés sont listés :
+la commande pour Linux amd64 et arm64, macOS amd64 et arm64, Windows amd64 ;
+l'application de bureau pour Linux amd64, Windows amd64 et macOS (amd64 et
+arm64, exécutable universel).
 
 | Module | Version | Licence(s) | Plateformes |
 |---|---|---|---|
@@ -117,6 +133,16 @@ EOF
 
 La bibliothèque standard de Go et la chaîne de compilation sont sous licence
 BSD-3-Clause (texte reproduit plus bas).
+
+## Composants du système, appelés sans être distribués
+
+L'application de bureau affiche son interface dans le composant web du système,
+qu'elle ne distribue pas : **WebKitGTK 4.1** sous Linux (paquet
+`libwebkit2gtk-4.1-0` de la distribution, licences LGPL-2.1 et BSD-2-Clause,
+avec GTK 3 sous LGPL-2.1), **WebView2** sous Windows (environnement d'exécution
+Microsoft Edge WebView2, présent sur un Windows à jour, conditions Microsoft),
+**WebKit** sous macOS (fourni par le système). Le paquet Debian déclare ces
+dépendances ; l'installeur Windows et l'image macOS n'en installent aucune.
 
 ## Textes des licences
 
