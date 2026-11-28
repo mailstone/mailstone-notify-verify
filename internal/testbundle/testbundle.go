@@ -110,7 +110,10 @@ type Options struct {
 	Correction bool // the second line is refused, then delivered in a later tree
 	Attachment bool // the first message carries an attachment (detached form)
 	Unclosed   bool // no closing record (a bundle delivered before closing)
-	Now        time.Time
+	// DisorderedTokens dates the correction tree's token before the first
+	// delivery tree's: a bundle whose tokens contradict the order of the trees.
+	DisorderedTokens bool
+	Now              time.Time
 }
 
 // Line is one recipient of the synthetic campaign.
@@ -308,7 +311,11 @@ func Build(dir string, opts Options) (*Bundle, error) {
 		row["correction_tree"], row["correction_index"] = corr.name, strconv.Itoa(len(corr.leaves))
 		corr.leaves = append(corr.leaves, row["correction_leaf"])
 		b.Lines[1].Status = "delivered"
-		if err := b.anchor(corr, t0.Add(41*time.Minute)); err != nil {
+		corrAt := t0.Add(41 * time.Minute)
+		if opts.DisorderedTokens {
+			corrAt = t0.Add(30 * time.Second)
+		}
+		if err := b.anchor(corr, corrAt); err != nil {
 			return nil, err
 		}
 		trees = append(trees, corr)
@@ -336,6 +343,10 @@ func Build(dir string, opts Options) (*Bundle, error) {
 			st, date, detail = row["correction_status"], row["correction_delivered_at"], row["correction_smtp_response"]
 		}
 		_ = l
+		// The result file writes the service's local time without zone, as the real one does.
+		if at, err := time.Parse(time.RFC3339Nano, date); err == nil {
+			date = at.In(time.FixedZone("CET", 3600)).Format("02/01/2006 15:04:05")
+		}
 		result.WriteString(inputLine + ";" + row["ms_id"] + ";" + status[st] + ";" + date + ";" + detail + "\n")
 	}
 	var treesCSV bytes.Buffer

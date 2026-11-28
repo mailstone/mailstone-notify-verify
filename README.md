@@ -83,6 +83,10 @@ msn-verify line 3f2a9c1e-…-preuve/ 3f2a9c1e-0000042 --stellar
 5. **Ouverture et clôture** : ce qui devait être envoyé, ce qui a été livré, empreintes des fichiers.
 6. **Cachet** du rapport et fichiers nommés sous le cachet.
 7. **Stellar**, sur demande : mémo de chaque transaction = racine de son arbre.
+8. **Fichier de résultat** : le statut et la date de chaque ligne lus par le client sont ceux que les faits prouvés établissent ; aucune ligne manquante ; nombre de lignes annoncé à l'ouverture.
+9. **Ordre des horodatages** : ouverture, puis les séquences de chaque étape, puis la clôture.
+
+Ce que l'outil ne vérifie pas, et le dit : la révocation des certificats (hors ligne), la chaîne du certificat de cachet jusqu'à une autorité (le rapport est lié à la feuille de clôture ancrée), la blockchain Stellar sans demande explicite, et le fait que le destinataire ait ouvert ou lu le message.
 
 ### Structure du dépôt
 
@@ -171,6 +175,10 @@ msn-verify version
 5. **Opening and closing**: what was to be sent, what was delivered, file hashes.
 6. **Seal** of the report and the files named under it.
 7. **Stellar**, on request: the memo of every transaction equals the root of its tree.
+8. **Result file**: the status and date of every line the customer reads are the ones the proven facts establish; no line missing; line count as announced at opening.
+9. **Order of the timestamps**: opening, then the sequences of each stage, then closing.
+
+What the tool does not verify, and says so: certificate revocation (offline), the chain of the seal certificate up to an authority (the report is bound to the anchored closing leaf), the Stellar blockchain without an explicit request, and whether the recipient opened or read the message.
 
 ### Repository layout
 

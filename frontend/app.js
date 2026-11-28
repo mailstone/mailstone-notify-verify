@@ -182,6 +182,7 @@ async function openAbout() {
                 <dt>${esc(t('about.network'))}</dt><dd>${esc(t('about.networkText'))}</dd>
                 <dt>${esc(t('about.source'))}</dt><dd><a id="about-source">${esc(SOURCE_URL)}</a></dd>
             </dl>
+            <details open><summary>${esc(t('about.limits'))}</summary><ul style="margin:8px 0 0 18px;font-size:13px">${[1, 2, 3, 4].map((i) => `<li>${esc(t('about.limits.' + i))}</li>`).join('')}</ul></details>
             <details><summary>${esc(t('about.license'))}</summary><pre>${esc(legal.license)}</pre></details>
             <details><summary>${esc(t('about.notices'))}</summary><pre>${esc(legal.notices)}</pre></details>
             ${formatsHtml}
@@ -324,14 +325,18 @@ function renderResult() {
         items.push(checkItem(null, t('check.messages.title'), t('check.messages.absent')));
     }
     if (rep.ReceivedChecked) items.push(checkItem(rep.ReceivedOK, t('check.received.title'), rep.ReceivedOK ? t('check.received.ok') : t('check.received.ko')));
-    items.push(checkItem(rep.LinesKO === 0, t('check.lines.title'), rep.LinesKO === 0 ? t('check.lines.ok', { n: fmtNum(rep.Lines) }) : t('check.lines.ko', { ko: fmtNum(rep.LinesKO), n: fmtNum(rep.Lines) })));
+    const linesText = (rep.LinesKO === 0 ? t('check.lines.ok', { n: fmtNum(rep.Lines) }) : t('check.lines.ko', { ko: fmtNum(rep.LinesKO), n: fmtNum(rep.Lines) })) + (rep.Corrections ? ' ' + t('check.lines.corrections', { n: fmtNum(rep.Corrections) }) : '');
+    items.push(checkItem(rep.LinesKO === 0, t('check.lines.title'), linesText));
+    if (rep.ResultChecked) items.push(checkItem(rep.ResultOK, t('check.result.title'), rep.ResultOK ? t('check.result.ok', { n: fmtNum(rep.ResultRows) }) : t('check.result.ko')));
+    else items.push(checkItem(null, t('check.result.title'), t('check.result.none')));
     items.push(checkItem(rep.TreesKO === 0, t('check.trees.title'), rep.TreesKO === 0 ? t('check.trees.ok', { n: fmtNum(rep.Trees) }) : t('check.trees.ko', { ko: fmtNum(rep.TreesKO), n: fmtNum(rep.Trees) })));
     items.push(checkItem(rep.TokensKO === 0, t('check.tokens.title'), rep.TokensKO === 0 ? t('check.tokens.ok', { n: fmtNum(rep.Tokens) }) : t('check.tokens.ko', { ko: fmtNum(rep.TokensKO), n: fmtNum(rep.Tokens) })));
+    if (rep.Tokens > 0) items.push(checkItem(rep.TokenOrderOK, t('check.order.title'), rep.TokenOrderOK ? t('check.order.ok') : t('check.order.ko')));
     if (state.opened && state.opened.summary.Closing) items.push(checkItem(rep.ClosingOK, t('check.closing.title'), rep.ClosingOK ? t('check.closing.ok') : t('check.closing.ko')));
     else items.push(checkItem(null, t('check.closing.title'), t('check.closing.none')));
     if (rep.Seal && rep.Seal.Signed) {
         const when = rep.Seal.Timestamp && rep.Seal.Timestamp.GenTime ? fmtDate(rep.Seal.Timestamp.GenTime) : '—';
-        items.push(checkItem(rep.SealOK, t('check.seal.title'), rep.SealOK ? t('check.seal.ok', { signer: rep.Seal.Signer, date: when, n: fmtNum(rep.SealFiles) }) : t('check.seal.ko'), esc(rep.Seal.Issuer || '')));
+        items.push(checkItem(rep.SealOK, t('check.seal.title'), (rep.SealOK ? t('check.seal.ok', { signer: rep.Seal.Signer, date: when, n: fmtNum(rep.SealFiles) }) : t('check.seal.ko')) + ' ' + t('check.seal.limit'), esc((rep.Seal.Issuer || '') + (rep.Seal.NotBefore ? ' · ' + fmtDate(rep.Seal.NotBefore) + ' → ' + fmtDate(rep.Seal.NotAfter) : ''))));
     } else {
         items.push(checkItem(null, t('check.seal.title'), t('check.seal.none')));
     }

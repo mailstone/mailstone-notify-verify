@@ -17,6 +17,7 @@ import (
 // Execution describes one run of the tool.
 type Execution struct {
 	Tool, Version, Host, User, Dir, Command string
+	Exe                                     string // SHA-256 of the executable that ran, to compare with the published sums
 	Started, Finished                       time.Time
 	Stellar                                 bool
 	Horizon                                 string
@@ -70,10 +71,16 @@ type BundleDoc struct {
 	MessagesChecked                                  bool
 	Messages, MessagesOK, MessagesKO, MessagesAbsent int
 	ReceivedChecked, ReceivedOK                      bool
-	Problems                                         []string
-	TreeRows                                         []TreeRow
-	Files                                            []FileRow
-	OK                                               bool
+	// Result: resultat.csv compared with the proven facts; Corrections:
+	// lines whose outcome a later sealed event corrected; TokenOrderOK: the
+	// tokens follow the order of the trees.
+	ResultChecked, ResultOK bool
+	ResultRows, Corrections int
+	TokenOrderOK            bool
+	Problems                []string
+	TreeRows                []TreeRow
+	Files                   []FileRow
+	OK                      bool
 }
 
 // Leaf is one verified leaf of a line.
@@ -194,9 +201,27 @@ func WriteBundle(path string, b BundleDoc) error {
 	d.h2("Résultats")
 	w := []float64{84, 30, 30, 30}
 	d.head(w, []string{"Contrôle", "Vérifiés", "Conformes", "En échec"})
-	d.row(w, []string{"Lignes : feuilles recalculées, place dans l'arbre", n(b.Lines), n(b.LinesOK), n(b.LinesKO)}, b.LinesKO > 0)
+	lignes := "Lignes : feuilles recalculées, place dans l'arbre"
+	if b.Corrections > 0 {
+		lignes = fmt.Sprintf("Lignes : feuilles recalculées, place dans l'arbre (dont %d corrigées par un événement postérieur, scellé à son tour)", b.Corrections)
+	}
+	d.row(w, []string{lignes, n(b.Lines), n(b.LinesOK), n(b.LinesKO)}, b.LinesKO > 0)
 	d.row(w, []string{"Arbres : racines reconstruites, chaînage", n(b.Trees), n(b.TreesOK), n(b.TreesKO)}, b.TreesKO > 0)
 	d.row(w, []string{"Jetons RFC 3161 : signature, racine couverte, autorité reconnue", n(b.Tokens), n(b.TokensOK), n(b.TokensKO)}, b.TokensKO > 0)
+	if b.Tokens > 0 {
+		s := "vérifié"
+		if !b.TokenOrderOK {
+			s = "EN ÉCHEC"
+		}
+		d.row(w, []string{"Ordre des horodatages : ouverture, arbres par séquence, clôture", "", s, ""}, !b.TokenOrderOK)
+	}
+	if b.ResultChecked {
+		s := "conforme"
+		if !b.ResultOK {
+			s = "EN ÉCHEC"
+		}
+		d.row(w, []string{"Fichier de résultat : statut et date de chaque ligne = faits prouvés, lignes annoncées", n(b.ResultRows), s, ""}, !b.ResultOK)
+	}
 	if b.Exec.Stellar {
 		d.row(w, []string{"Transactions Stellar : existence, succès, mémo = racine", n(b.Stellar), n(b.StellarOK), n(b.Stellar - b.StellarOK)}, b.Stellar != b.StellarOK)
 	} else {
@@ -238,6 +263,7 @@ func WriteBundle(path string, b BundleDoc) error {
 		d.kv("Émetteur du certificat", b.Seal.Issuer)
 		d.kv("Horodaté le (jeton incorporé, UTC)", b.Seal.SignedAt)
 		d.kv("Constat", b.Seal.Note)
+		d.kv("Limite", "le certificat de cachet n'est pas vérifié jusqu'à une autorité par cet outil ; le rapport est en outre lié, par son empreinte, à la feuille de clôture horodatée et ancrée")
 		pdf.Ln(3)
 	}
 
@@ -351,6 +377,9 @@ func (d *doc) execution(e Execution) {
 	d.kv("début", e.Started.Format("02/01/2006 15:04:05 MST")+" ("+e.Started.UTC().Format("2006-01-02T15:04:05Z")+")")
 	d.kv("fin", e.Finished.Format("02/01/2006 15:04:05 MST")+fmt.Sprintf(" · durée %s", e.Finished.Sub(e.Started).Round(time.Millisecond)))
 	d.kv("outil", e.Tool+" "+e.Version)
+	if e.Exe != "" {
+		d.kv("exécutable (SHA-256)", e.Exe)
+	}
 	d.kv("machine · utilisateur", e.Host+" · "+e.User)
 	d.kv("dossier vérifié", e.Dir)
 	d.kv("commande", e.Command)

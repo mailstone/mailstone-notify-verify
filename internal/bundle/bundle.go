@@ -103,6 +103,17 @@ type Report struct {
 	Seal      *sealv.Result
 	SealFiles int
 	SealOK    bool
+	// Corrections counts the lines whose outcome was corrected by a later
+	// event (a refusal then a delivery, both sealed).
+	Corrections int
+	// ResultChecked says resultat.csv was compared with the proven facts
+	// (status and date of every line, no line missing on either side, the
+	// line count the opening leaf announced); ResultOK says it agreed.
+	ResultChecked bool
+	ResultRows    int
+	ResultOK      bool
+	// TokenOrderOK says the tokens follow the order of the trees.
+	TokenOrderOK bool
 }
 
 // TreeResult is what was found for one tree, for the procès-verbal.
@@ -346,8 +357,13 @@ func (b *Bundle) LeavesOf(t *Tree) ([]string, error) {
 // Verify runs every check and returns the report.
 func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, progress func(string)) (*Report, error) {
 	rep := &Report{MessagesChecked: b.MessagesRoot != ""}
+	facts := map[string]provenFact{}
 	err := b.ForEachRow(func(row Row) error {
 		rep.Lines++
+		facts[row["ms_id"]] = factOf(row)
+		if row["correction_leaf"] != "" {
+			rep.Corrections++
+		}
 		if probs := b.CheckRow(row); len(probs) > 0 {
 			rep.LinesKO++
 			if len(rep.Problems) < 50 {
@@ -421,11 +437,13 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 		tr.RootOK = true
 		b.checkToken(ctx, t, tr, rep, withStellar, horizon)
 	}
+	b.checkTokenOrder(rep)
 	if b.Closing != nil {
 		before := len(rep.Problems)
 		b.checkClosing(rep)
 		rep.ClosingOK = len(rep.Problems) == before
 	}
+	b.checkResult(rep, facts)
 	if _, err := os.Stat(filepath.Join(b.Dir, "rapport.pdf")); err == nil {
 		b.checkSeal(rep)
 	}

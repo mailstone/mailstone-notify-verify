@@ -374,3 +374,58 @@ func TestSyntheticTokensOfTheArchive(t *testing.T) {
 		t.Fatalf("stray token: %+v", toks[len(toks)-1])
 	}
 }
+
+func TestSyntheticResultFileAndTokenOrder(t *testing.T) {
+	// A compliant bundle: the result file agrees, the tokens are in order,
+	// the corrected line is counted.
+	b := buildSynthetic(t, testbundle.Options{Lines: 4, Correction: true})
+	w, err := Open(context.Background(), b.Dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := w.VerifyBundle(context.Background(), Options{}, nil)
+	if err != nil || !res.OK() {
+		t.Fatalf("%v %v", err, res.Report.Problems)
+	}
+	rep := res.Report
+	if !rep.ResultChecked || !rep.ResultOK || rep.ResultRows != 4 || rep.Corrections != 1 || !rep.TokenOrderOK {
+		t.Fatalf("report %+v", rep)
+	}
+	if !strings.Contains(strings.Join(res.Summary, "\n"), "résultat 4 lignes") || !strings.Contains(strings.Join(res.Summary, "\n"), "1 corrigées") || res.Doc.Exec.Exe == "" {
+		t.Fatalf("summary %v exe %q", res.Summary, res.Doc.Exec.Exe)
+	}
+
+	// An unclosed bundle (no closing hash protects resultat.csv) whose result
+	// file says "Acheminé" for a refused line: only this check catches it.
+	b = buildSynthetic(t, testbundle.Options{Lines: 3, Unclosed: true})
+	p := filepath.Join(b.Dir, "resultat.csv")
+	data, _ := os.ReadFile(p)
+	os.WriteFile(p, []byte(strings.Replace(string(data), "Adresse inconnue", "Acheminé", 1)), 0o644)
+	w, _ = Open(context.Background(), b.Dir, OpenOptions{})
+	res, _ = w.VerifyBundle(context.Background(), Options{}, nil)
+	if res.OK() || res.Report.ResultOK || !strings.Contains(strings.Join(res.Report.Problems, "\n"), "les faits prouvés établissent \"Adresse inconnue\"") {
+		t.Fatalf("result mismatch not caught: %v", res.Report.Problems)
+	}
+
+	// A line removed from the result file, and a wrong date.
+	b = buildSynthetic(t, testbundle.Options{Lines: 3, Unclosed: true})
+	p = filepath.Join(b.Dir, "resultat.csv")
+	data, _ = os.ReadFile(p)
+	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	lines[1] = strings.Replace(lines[1], "/2026 ", "/2025 ", 1)
+	os.WriteFile(p, []byte(strings.Join(lines[:len(lines)-1], "\n")+"\n"), 0o644)
+	w, _ = Open(context.Background(), b.Dir, OpenOptions{})
+	res, _ = w.VerifyBundle(context.Background(), Options{}, nil)
+	probs := strings.Join(res.Report.Problems, "\n")
+	if res.Report.ResultOK || !strings.Contains(probs, "n'y figure pas") || !strings.Contains(probs, "le fait prouvé est du") || !strings.Contains(probs, "annonce 3 lignes, resultat.csv en compte 2") {
+		t.Fatalf("missing line or date not caught: %v", res.Report.Problems)
+	}
+
+	// Tokens contradicting the order of the trees.
+	b = buildSynthetic(t, testbundle.Options{Lines: 3, Correction: true, DisorderedTokens: true})
+	w, _ = Open(context.Background(), b.Dir, OpenOptions{})
+	res, _ = w.VerifyBundle(context.Background(), Options{}, nil)
+	if res.OK() || res.Report.TokenOrderOK || !strings.Contains(strings.Join(res.Report.Problems, "\n"), "ordre des horodatages (delivery)") {
+		t.Fatalf("token order not caught: %v", res.Report.Problems)
+	}
+}

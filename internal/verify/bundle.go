@@ -73,9 +73,27 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		}
 		out = append(out, "reçus    fichiers de recu/ et pieces.csv "+state)
 	}
-	out = append(out, fmt.Sprintf("lignes   %d vérifiées · %d conformes · %d non conformes", rep.Lines, rep.LinesOK, rep.LinesKO))
+	lignes := fmt.Sprintf("lignes   %d vérifiées · %d conformes · %d non conformes", rep.Lines, rep.LinesOK, rep.LinesKO)
+	if rep.Corrections > 0 {
+		lignes += fmt.Sprintf(" · %d corrigées par un événement postérieur", rep.Corrections)
+	}
+	out = append(out, lignes)
 	out = append(out, fmt.Sprintf("arbres   %d · %d racines reconstruites · %d en échec", rep.Trees, rep.TreesOK, rep.TreesKO))
 	out = append(out, fmt.Sprintf("jetons   %d · %d valides et couvrant leur racine · %d en échec", rep.Tokens, rep.TokensOK, rep.TokensKO))
+	if rep.Tokens > 0 {
+		if rep.TokenOrderOK {
+			out = append(out, "ordre    horodatages dans l'ordre des arbres : ouverture, séquences, clôture")
+		} else {
+			out = append(out, "ordre    horodatages EN DÉSORDRE par rapport aux arbres")
+		}
+	}
+	if rep.ResultChecked {
+		state := "statut et date de chaque ligne conformes aux faits prouvés, lignes annoncées au complet"
+		if !rep.ResultOK {
+			state = "NON CONFORME aux faits prouvés"
+		}
+		out = append(out, fmt.Sprintf("résultat %d lignes · %s", rep.ResultRows, state))
+	}
 	if withStellar {
 		out = append(out, fmt.Sprintf("stellar  %d transactions · %d confirmées avec le bon mémo", rep.Stellar, rep.StellarOK))
 	}
@@ -112,7 +130,8 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
 		ClosingChecked: b.Closing != nil, ClosingOK: rep.ClosingOK, Problems: rep.Problems, OK: rep.OK(),
 		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
-		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK}
+		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK,
+		ResultChecked: rep.ResultChecked, ResultOK: rep.ResultOK, ResultRows: rep.ResultRows, Corrections: rep.Corrections, TokenOrderOK: rep.TokenOrderOK}
 	if rep.Seal != nil && rep.Seal.Signed {
 		doc.Seal = pdfv.SealRow{Present: true, OK: rep.SealOK, Signer: rep.Seal.Signer + " (" + rep.Seal.SignerOrg + ")", Issuer: rep.Seal.Issuer,
 			SignedAt: "-", FilesNamed: rep.SealFiles, Note: rep.Seal.SignatureNote}

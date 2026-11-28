@@ -39,7 +39,7 @@ func TestCommandOnASyntheticBundle(t *testing.T) {
 	out := t.TempDir()
 	pv := filepath.Join(out, "pv.pdf")
 	code, text := run(t, runBundle, []string{b.Dir, "--tsa-anchors", anchors, "--out", pv})
-	if code != 0 || !strings.Contains(text, "VERDICT  conforme") || !strings.Contains(text, "lignes   4 vérifiées · 4 conformes") {
+	if code != 0 || !strings.Contains(text, "VERDICT  conforme") || !strings.Contains(text, "lignes   4 vérifiées · 4 conformes") || !strings.Contains(text, "résultat 4 lignes · statut et date") || !strings.Contains(text, "ordre    horodatages dans l'ordre") {
 		t.Fatalf("code %d\n%s", code, text)
 	}
 	if _, err := os.Stat(pv); err != nil {

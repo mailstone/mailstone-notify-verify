@@ -14,6 +14,12 @@ Première version de recette de l'application de bureau, et reprise de la comman
   chronologie certifiée par les jetons d'horodatage ; journal des vérifications exportable ; comparaison de l'empreinte de
   l'archive reçue ; interrupteur « Mode avancé » (empreintes, arbres, jetons, compte rendu, commande équivalente) ;
   interface en français et en anglais ; hors ligne sauf Stellar sur demande.
+- **Trois contrôles de plus**, dans la commande comme dans l'application : le **fichier de résultat** lu par le client est
+  confronté aux faits prouvés (statut et date de chaque ligne, aucune ligne manquante d'un côté ni de l'autre, nombre
+  de lignes annoncé par la feuille d'ouverture) ; l'**ordre des horodatages** suit celui des arbres (ouverture, séquences
+  de chaque étape, clôture) ; les lignes **corrigées** par un événement postérieur sont comptées. Le procès-verbal les
+  consigne, ainsi que l'**empreinte SHA-256 de l'exécutable** qui a vérifié, et dit que le certificat de cachet n'est pas
+  vérifié jusqu'à une autorité. « À propos » liste ce que l'outil ne vérifie pas.
 - `msn-verify` accepte l'archive zip elle-même (`<dir|zip>`, option `--workdir`) et vérifie ce que la synthèse prouve
   seule (cachet du rapport et fichiers nommés).
 - **Dossier technique du destinataire** (mode avancé) : pour chaque feuille de la ligne, ouverture comprise, le texte

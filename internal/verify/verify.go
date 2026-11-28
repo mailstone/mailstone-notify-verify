@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
@@ -263,6 +264,35 @@ func horizonFor(b *bundle.Bundle) string {
 	return "https://horizon.stellar.org"
 }
 
+var (
+	exeOnce sync.Once
+	exeSHA  string
+)
+
+// executableSHA256 hashes the running executable once: the documents record
+// what verified, to compare with the published sums.
+func executableSHA256() string {
+	exeOnce.Do(func() {
+		exe, err := os.Executable()
+		if err != nil {
+			return
+		}
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = r
+		}
+		f, err := os.Open(exe)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err == nil {
+			exeSHA = hex.EncodeToString(h.Sum(nil))
+		}
+	})
+	return exeSHA
+}
+
 // execution gathers the facts of a run for the documents.
 func execution(dir string, started, finished time.Time, opts Options, horizon string) pdfv.Execution {
 	host, _ := os.Hostname()
@@ -274,7 +304,7 @@ func execution(dir string, started, finished time.Time, opts Options, horizon st
 	if err != nil {
 		abs = dir
 	}
-	return pdfv.Execution{Tool: Tool, Version: Version, Host: host, User: name, Dir: abs,
+	return pdfv.Execution{Tool: Tool, Version: Version, Host: host, User: name, Dir: abs, Exe: executableSHA256(),
 		Command: opts.Command, Started: started, Finished: finished, Stellar: opts.Stellar, Horizon: horizon}
 }
 
