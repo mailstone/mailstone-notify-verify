@@ -15,7 +15,11 @@ type Hit struct {
 	MsID      string
 	Status    string // ms_statut of resultat.csv, or delivery_status of preuve.csv
 	Recipient string
-	Row       map[string]string // the whole row of the file searched
+	// Field and Value say where the text was found: the first matching
+	// column and its content, so that the reader sees why the line matched.
+	Field string
+	Value string
+	Row   map[string]string // the whole row of the file searched
 }
 
 // FindLines searches the lines of the deliverable for a text, case
@@ -66,12 +70,13 @@ func (w *Workspace) FindLines(query string, limit int) ([]Hit, int, error) {
 			return hits, total, err
 		}
 		match := false
+		field, value := "", ""
 		row := make(map[string]string, len(head))
 		for i, h := range head {
 			if i < len(rec) {
 				row[h] = rec[i]
 				if !match && strings.Contains(strings.ToLower(rec[i]), q) {
-					match = true
+					match, field, value = true, h, rec[i]
 				}
 			}
 		}
@@ -80,7 +85,7 @@ func (w *Workspace) FindLines(query string, limit int) ([]Hit, int, error) {
 		}
 		total++
 		if limit <= 0 || len(hits) < limit {
-			hits = append(hits, Hit{MsID: row["ms_id"], Status: row[statusKey], Recipient: row[recipientKey], Row: row})
+			hits = append(hits, Hit{MsID: row["ms_id"], Status: row[statusKey], Recipient: row[recipientKey], Field: field, Value: value, Row: row})
 		}
 	}
 	return hits, total, nil

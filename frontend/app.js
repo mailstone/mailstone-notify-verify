@@ -405,8 +405,16 @@ function renderHits() {
     if (!r) { tbl.innerHTML = ''; $('search-count').textContent = ''; return; }
     const hits = r.hits || [];
     $('search-count').textContent = hits.length ? t('lines.count', { shown: fmtNum(hits.length), total: fmtNum(r.total) }) : t('lines.none');
-    tbl.innerHTML = hits.length ? `<thead><tr><th>${esc(t('lines.col.id'))}</th><th>${esc(t('lines.col.recipient'))}</th><th>${esc(t('lines.col.status'))}</th></tr></thead><tbody>` +
-        hits.map((h) => `<tr data-id="${esc(h.MsID)}"><td class="mono">${esc(h.MsID)}</td><td>${esc(h.Recipient)}</td><td>${esc(h.Status)}</td></tr>`).join('') + '</tbody>' : '';
+    const q = $('search-input').value.trim();
+    const mark = (v) => {
+        const text = String(v || '');
+        if (!q) return esc(text);
+        const i = text.toLowerCase().indexOf(q.toLowerCase());
+        if (i < 0) return esc(text);
+        return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
+    };
+    tbl.innerHTML = hits.length ? `<thead><tr><th>${esc(t('lines.col.id'))}</th><th>${esc(t('lines.col.recipient'))}</th><th>${esc(t('lines.col.status'))}</th><th>${esc(t('lines.col.match'))}</th></tr></thead><tbody>` +
+        hits.map((h) => `<tr data-id="${esc(h.MsID)}"><td class="mono">${esc(h.MsID)}</td><td>${mark(h.Recipient)}</td><td>${esc(h.Status)}</td><td><span class="muted">${esc(h.Field)}</span> · ${mark(h.Value)}</td></tr>`).join('') + '</tbody>' : '';
     tbl.querySelectorAll('tbody tr').forEach((tr) => { tr.onclick = () => verifyLine(tr.dataset.id); });
 }
 

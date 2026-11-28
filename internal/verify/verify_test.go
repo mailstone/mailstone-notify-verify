@@ -153,7 +153,7 @@ func TestOpenSynthesis(t *testing.T) {
 		t.Fatalf("%v %+v", err, files)
 	}
 	hits, n, err := w.FindLines("dupont", 5)
-	if err != nil || n != 1 || hits[0].MsID != "L9" || hits[0].Status != "Acheminé" || hits[0].Recipient != "d@example.test" {
+	if err != nil || n != 1 || hits[0].MsID != "L9" || hits[0].Status != "Acheminé" || hits[0].Recipient != "d@example.test" || hits[0].Field != "Nom" || hits[0].Value != "Dupont" {
 		t.Fatalf("hits %+v n=%d err=%v", hits, n, err)
 	}
 	res, err := w.VerifySynthesis(context.Background())
