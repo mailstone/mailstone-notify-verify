@@ -203,6 +203,7 @@ async function openPath(path) {
         logLines = [];
         journalAdd('open', `${o.path} · ${o.kind === 'preuve' ? t('opened.proof') : t('opened.synthesis')}${o.summary.Campaign ? ' · ' + o.summary.Campaign : ''}`, true);
         renderOpened();
+        $('tokens-wrap').hidden = true; $('tokens-table').innerHTML = ''; $('tokens-summary').textContent = '';
         $('card-line').hidden = true;
         $('hits-table').innerHTML = ''; $('search-count').textContent = ''; $('search-input').value = '';
     } catch (e) { fail(e, t('journal.a.open')); }
@@ -633,6 +634,32 @@ function renderPreview() {
     $('msg-details').open = false;
 }
 
+// checkBundleTokens lists and verifies every token of the open archive.
+async function checkBundleTokens() {
+    if (!state.opened || state.opened.kind !== 'preuve') { toast(errorText(state.opened ? 'E_NOT_PROOF' : 'E_NO_WORKSPACE'), { error: true }); return; }
+    const btn = $('tokens-check');
+    btn.disabled = true;
+    try {
+        const toks = await Go().BundleTokens();
+        const ok = (b) => `<span class="${b ? 'ok' : 'ko'}">${b ? '✓' : '✗'}</span>`;
+        const nOK = toks.filter((x) => x.ok).length;
+        $('tokens-summary').textContent = t('tool.tokens.summary', { ok: fmtNum(nOK), n: fmtNum(toks.length) });
+        $('tokens-table').innerHTML = `<thead><tr><th>${esc(t('tool.tokens.col.tree'))}</th><th>${esc(t('tool.tokens.col.file'))}</th><th>${esc(t('tool.tokens.col.authority'))}</th><th>${esc(t('tool.tokens.col.time'))}</th><th>${esc(t('tool.tokens.col.root'))}</th><th>${esc(t('tool.tokens.col.signature'))}</th><th>${esc(t('tool.tokens.col.chain'))}</th></tr></thead><tbody>` +
+            toks.map((x) => `<tr>
+                <td>${x.tree ? esc(x.tree) : `<span class="muted">${esc(t('tool.tokens.stray'))}</span>`}</td>
+                <td><code>${esc(x.file)}</code>${x.sha256Listed ? '' : ` <span class="ko">${esc(t('tool.tokens.hashDiffers'))}</span>`}</td>
+                <td>${esc(x.signer || '—')}<div class="muted">${esc(x.serial ? '#' + x.serial : '')}</div></td>
+                <td>${esc(x.time ? fmtDate(x.time) : '—')}<div class="muted">${esc(x.time ? fmtUTC(x.time) : '')}</div></td>
+                <td>${x.tree ? ok(x.coversRoot) : '—'}</td>
+                <td>${ok(x.signatureOk)}<div class="muted">${esc(x.signatureNote || '')}</div></td>
+                <td>${ok(x.chainOk)}<div class="muted">${esc(x.anchor || x.chainNote || '')}</div></td>
+            </tr>${x.error ? `<tr><td colspan="7" class="ko">${esc(x.error)}</td></tr>` : ''}`).join('') + '</tbody>';
+        $('tokens-wrap').hidden = false;
+        journalAdd('tokens', t('tool.tokens.summary', { ok: nOK, n: toks.length }), nOK === toks.length);
+    } catch (e) { fail(e, t('tool.tokens.title')); }
+    finally { btn.disabled = false; }
+}
+
 async function saveLinePDF() {
     try { const p = await Go().SaveLineDocument(t('dialog.saveLine'), t('filter.pdf')); journalAdd('saveLine', p, true); toast(t('result.saved', { path: p }), { path: p }); }
     catch (e) { fail(e, t('journal.a.saveLine')); }
@@ -718,6 +745,7 @@ async function init() {
     $('export-trees').onclick = exportTrees;
     $('open-guide').onclick = () => Go().OpenGuide().catch((e) => fail(e, t('adv.openGuide')));
     $('token-choose').onclick = checkToken;
+    $('tokens-check').onclick = checkBundleTokens;
     $('export-notdelivered').onclick = exportNotDelivered;
     $('export-journal-txt').onclick = () => exportJournal('txt');
     $('export-journal-json').onclick = () => exportJournal('json');

@@ -698,3 +698,12 @@ func (a *App) SavePiece(msID, sha, title, filterName string) (string, error) {
 	}
 	return path, os.WriteFile(path, data, 0o644)
 }
+
+// BundleTokens reads and verifies every timestamp token of the open archive.
+func (a *App) BundleTokens() ([]verify.TokenReport, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return nil, err
+	}
+	return ws.Tokens(a.ctx)
+}

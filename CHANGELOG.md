@@ -28,8 +28,10 @@ Première version de recette de l'application de bureau, et reprise de la comman
   destinataires à joindre autrement.
 - **Message tel qu'envoyé** dans la fiche d'un destinataire : en-têtes et texte du message reconstitué, jamais de rendu
   HTML ; pièces jointes listées et enregistrables sous leur nom d'origine, empreinte vérifiée.
-- **Vérifier un jeton d'horodatage** (mode avancé) : un fichier `.tsr` au choix, autorité, date, empreinte couverte,
-  signature, chaîne de confiance, et couverture d'une empreinte attendue, comme dans MailStone Verifier.
+- **Jetons d'horodatage de l'archive** (mode avancé) : un clic liste et vérifie chaque jeton du dossier `tsa/` contre la
+  racine de son arbre : autorité, date, série, couverture de la racine, signature, chaîne de confiance, empreinte
+  conforme à `trees.csv` ; les jetons qu'aucun arbre ne nomme sont listés à part. Un `.tsr` reçu par ailleurs se
+  vérifie aussi, avec une empreinte attendue, comme dans MailStone Verifier.
 - **Dossier de preuve synthétique pour les tests** (`internal/testbundle`) : lignes `example.test`, messages avec et
   sans pièce jointe, correction, arbres chaînés, enregistrements d'ouverture et de clôture, rapport, jetons RFC 3161
   d'une autorité de test créée avec le dossier et reconnue par le processus de test seulement. La suite de tests

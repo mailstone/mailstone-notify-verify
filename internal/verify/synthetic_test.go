@@ -319,3 +319,42 @@ func TestSyntheticStatsAndPreview(t *testing.T) {
 		t.Fatalf("preview 3: %v %+v", err, p)
 	}
 }
+
+func TestSyntheticTokensOfTheArchive(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 3, Correction: true})
+	w, err := Open(context.Background(), b.Dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	toks, err := w.Tokens(context.Background())
+	if err != nil || len(toks) != 5 {
+		t.Fatalf("tokens: %v %d", err, len(toks))
+	}
+	if toks[0].Stage != "open" || toks[len(toks)-1].Stage != "close" {
+		t.Fatalf("order: %s … %s", toks[0].Stage, toks[len(toks)-1].Stage)
+	}
+	for _, tk := range toks {
+		if !tk.OK || !tk.CoversRoot || !tk.SHA256Listed || tk.Anchor == "" || tk.Serial == "" {
+			t.Fatalf("token %s: %+v", tk.File, tk)
+		}
+	}
+	// A token swapped for another: its hash no longer matches trees.csv and it covers another root.
+	a, _ := os.ReadFile(filepath.Join(b.Dir, "tsa", "emission-1.tsr"))
+	os.WriteFile(filepath.Join(b.Dir, "tsa", "delivery-1.tsr"), a, 0o644)
+	toks, _ = w.Tokens(context.Background())
+	var bad *TokenReport
+	for i := range toks {
+		if toks[i].Tree == "delivery-1" {
+			bad = &toks[i]
+		}
+	}
+	if bad == nil || bad.OK || bad.CoversRoot || bad.SHA256Listed {
+		t.Fatalf("swapped token accepted: %+v", bad)
+	}
+	// A stray token file is listed without a tree.
+	os.WriteFile(filepath.Join(b.Dir, "tsa", "egare.tsr"), a, 0o644)
+	toks, _ = w.Tokens(context.Background())
+	if len(toks) != 6 || toks[5].Tree != "" || toks[5].File != "tsa/egare.tsr" || !toks[5].SignatureOK {
+		t.Fatalf("stray token: %+v", toks[len(toks)-1])
+	}
+}

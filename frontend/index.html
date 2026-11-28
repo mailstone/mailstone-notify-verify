@@ -153,13 +153,22 @@
 
                 <!-- Outil : vérifier un jeton d'horodatage (mode avancé) -->
                 <div class="card advanced-only" id="card-token">
-                    <h2 data-i18n="tool.token.title">Vérifier un jeton d'horodatage</h2>
-                    <p class="hint" data-i18n="tool.token.hint">Un fichier .tsr, du dossier tsa/ de l'archive ou reçu par ailleurs : qui l'a émis, quand, quelle empreinte il couvre, et si sa chaîne remonte à une autorité reconnue. Indiquez l'empreinte attendue pour vérifier qu'il la couvre.</p>
-                    <div class="search-row">
-                        <input type="text" id="token-expected" data-i18n-placeholder="tool.token.expected" placeholder="" spellcheck="false" autocomplete="off">
-                        <button class="btn btn-secondary" id="token-choose" data-i18n="tool.token.choose">Choisir un jeton…</button>
+                    <h2 data-i18n="tool.tokens.title">Jetons d'horodatage de l'archive</h2>
+                    <p class="hint" data-i18n="tool.tokens.hint">Chaque arbre de l'archive est horodaté par un jeton RFC 3161 du dossier tsa/. Pour chacun : qui l'a émis, quand, s'il couvre bien la racine de son arbre, si sa signature tient et si sa chaîne remonte à une autorité reconnue.</p>
+                    <div class="actions" style="margin-top:0">
+                        <button class="btn btn-primary" id="tokens-check" data-i18n="tool.tokens.check">Vérifier les jetons de l'archive</button>
+                        <span class="muted" id="tokens-summary"></span>
                     </div>
-                    <dl class="facts" id="token-result" hidden></dl>
+                    <div class="table-wrap" id="tokens-wrap" hidden><table class="table" id="tokens-table"></table></div>
+                    <details id="token-other" style="margin-top:14px">
+                        <summary data-i18n="tool.token.title">Vérifier un autre jeton d'horodatage</summary>
+                        <p class="hint" data-i18n="tool.token.hint">Un fichier .tsr reçu par ailleurs : qui l'a émis, quand, quelle empreinte il couvre, et si sa chaîne remonte à une autorité reconnue. Indiquez l'empreinte attendue pour vérifier qu'il la couvre.</p>
+                        <div class="search-row">
+                            <input type="text" id="token-expected" data-i18n-placeholder="tool.token.expected" placeholder="" spellcheck="false" autocomplete="off">
+                            <button class="btn btn-secondary" id="token-choose" data-i18n="tool.token.choose">Choisir un jeton…</button>
+                        </div>
+                        <dl class="facts" id="token-result" hidden></dl>
+                    </details>
                 </div>
             </section>
 
