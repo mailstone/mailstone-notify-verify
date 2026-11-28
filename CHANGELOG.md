@@ -20,8 +20,9 @@ Première version de recette de l'application de bureau, et reprise de la comman
   exact haché, l'empreinte recalculée, l'arbre, l'index, le chemin d'audit, la racine, la feuille de lien, le jeton
   RFC 3161 en base64 avec ses contrôles, la transaction Stellar ; JSON à copier ou enregistrer ; bloc « Copier pour
   MailStone Verifier » au format de l'onglet Merkle de l'outil open source.
-- **Export des arbres de la campagne** (JSON) : chaque arbre avec ses feuilles dans l'ordre, sa racine recalculée, son
-  jeton et sa transaction.
+- **Export des arbres de la campagne** (JSON) : chaque arbre avec ses feuilles dans l'ordre et, pour chacune, le
+  destinataire et le fait dont elle vient, sa racine recalculée, son jeton en base64 et sa transaction ; les feuilles
+  d'ouverture et de clôture en clair ; les empreintes des fichiers livrés, pour savoir quel `preuve.csv` va avec.
 - Bouton vers le guide technique écrit dans l'archive ; panneau « Formats de la preuve » dans À propos.
 - **Résultat par destinataire** après la vérification : destinataires, acheminés, non remis, par statut (par domaine en mode
   avancé), et **export des non remis** au format du fichier de résultat, colonnes du client puis les nôtres : la liste des

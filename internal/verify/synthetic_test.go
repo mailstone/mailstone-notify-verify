@@ -102,13 +102,29 @@ func TestSyntheticBundleIsCompliant(t *testing.T) {
 		}
 	}
 	e, err := w.TreesExport(context.Background())
-	if err != nil || len(e.Trees) != 5 {
+	if err != nil || len(e.Trees) != 5 || e.Opening == nil || e.Closing == nil || e.Files["preuve.csv"] == "" {
 		t.Fatalf("trees export: %v", err)
 	}
+	if sum := sha256.Sum256([]byte(e.Opening.Preimage)); hex.EncodeToString(sum[:]) != e.Opening.Hash || e.Closing.Preimage == "" {
+		t.Fatal("opening or closing leaf in clear does not hash to its leaf")
+	}
 	for _, tr := range e.Trees {
-		if tr.RootRecomputed != tr.Root || tr.TSABase64 == "" {
+		if tr.RootRecomputed != tr.Root || tr.TSABase64 == "" || len(tr.Leaves) != tr.LeafCount {
 			t.Fatalf("tree %s", tr.Name)
 		}
+		switch tr.Stage {
+		case "emission", "delivery":
+			if tr.Leaves[0].Kind != "link" || tr.Leaves[0].MsID != "" || tr.Leaves[1].MsID == "" || (tr.Leaves[1].Kind != "emission" && tr.Leaves[1].Kind != "delivery" && tr.Leaves[1].Kind != "correction") {
+				t.Fatalf("tree %s leaves: %+v", tr.Name, tr.Leaves[:2])
+			}
+		default:
+			if tr.Leaves[0].Kind != tr.Stage {
+				t.Fatalf("tree %s leaf kind %s", tr.Name, tr.Leaves[0].Kind)
+			}
+		}
+	}
+	if e.Trees[len(e.Trees)-2].Name != "delivery-2" || e.Trees[len(e.Trees)-2].Leaves[1].Kind != "correction" || e.Trees[len(e.Trees)-2].Leaves[1].MsID != b.Lines[1].MsID {
+		t.Fatalf("correction leaf not attributed: %+v", e.Trees[len(e.Trees)-2].Leaves)
 	}
 	tl := w.Timeline()
 	if len(tl) != 5 || tl[0].Stage != "open" || tl[len(tl)-1].Stage != "close" || tl[1].Messages != 5 {

@@ -291,41 +291,70 @@ func (w *Workspace) leafDossier(ctx context.Context, msID, kind, prefix string, 
 	return l
 }
 
+// LeafRef is one leaf of an exported tree: its hash, and the line and
+// fact it comes from, so that a reader goes from the tree to preuve.csv.
+type LeafRef struct {
+	Index int    `json:"index"`
+	Hash  string `json:"hash"`
+	MsID  string `json:"msId,omitempty"` // the line, for an emission, delivery or correction leaf
+	Kind  string `json:"kind"`           // link, open, close, emission, delivery, correction
+}
+
+// RecordExport is the opening or closing leaf in clear: its facts and the
+// exact text hashed.
+type RecordExport struct {
+	Kind     string   `json:"kind"`
+	Tree     string   `json:"tree"`
+	Prefix   string   `json:"prefix"`
+	Fields   []string `json:"fields"`
+	Values   []string `json:"values"`
+	Preimage string   `json:"preimage"`
+	Hash     string   `json:"hash"`
+}
+
 // TreeExport is one anchored tree with every leaf, for the export of a
 // campaign's trees.
 type TreeExport struct {
-	Name           string   `json:"name"`
-	Stage          string   `json:"stage"`
-	Seq            int      `json:"seq"`
-	LeafCount      int      `json:"leafCount"`
-	Root           string   `json:"root"`
-	RootRecomputed string   `json:"rootRecomputed"`
-	PrevTree       string   `json:"prevTree,omitempty"`
-	PrevRoot       string   `json:"prevRoot,omitempty"`
-	PrevTSASHA256  string   `json:"prevTsaSha256,omitempty"`
-	TSAFile        string   `json:"tsaFile,omitempty"`
-	TSASHA256      string   `json:"tsaSha256,omitempty"`
-	TSAProvider    string   `json:"tsaProvider,omitempty"`
-	TSASerial      string   `json:"tsaSerial,omitempty"`
-	TSATime        string   `json:"tsaTime,omitempty"`
-	TSABase64      string   `json:"tsaBase64,omitempty"`
-	StellarNetwork string   `json:"stellarNetwork,omitempty"`
-	StellarTx      string   `json:"stellarTx,omitempty"`
-	StellarLedger  int64    `json:"stellarLedger,omitempty"`
-	Status         string   `json:"status,omitempty"`
-	Leaves         []string `json:"leaves"` // by index; index 0 is the link leaf of an emission or delivery tree
-	Error          string   `json:"error,omitempty"`
+	Name           string    `json:"name"`
+	Stage          string    `json:"stage"`
+	Seq            int       `json:"seq"`
+	LeafCount      int       `json:"leafCount"`
+	Root           string    `json:"root"`
+	RootRecomputed string    `json:"rootRecomputed"`
+	PrevTree       string    `json:"prevTree,omitempty"`
+	PrevRoot       string    `json:"prevRoot,omitempty"`
+	PrevTSASHA256  string    `json:"prevTsaSha256,omitempty"`
+	TSAFile        string    `json:"tsaFile,omitempty"`
+	TSASHA256      string    `json:"tsaSha256,omitempty"`
+	TSAProvider    string    `json:"tsaProvider,omitempty"`
+	TSASerial      string    `json:"tsaSerial,omitempty"`
+	TSATime        string    `json:"tsaTime,omitempty"`
+	TSABase64      string    `json:"tsaBase64,omitempty"`
+	StellarNetwork string    `json:"stellarNetwork,omitempty"`
+	StellarTx      string    `json:"stellarTx,omitempty"`
+	StellarLedger  int64     `json:"stellarLedger,omitempty"`
+	Status         string    `json:"status,omitempty"`
+	Leaves         []LeafRef `json:"leaves"` // by index; index 0 is the link leaf of an emission or delivery tree
+	Error          string    `json:"error,omitempty"`
 }
 
-// TreesExport is the export of every tree of the campaign.
+// TreesExport is the export of every tree of the campaign: the trees, their
+// tokens and anchors, the opening and closing leaves in clear, and the
+// hashes of the delivered files. The facts of each line (what produces an
+// emission, delivery or correction leaf) stay in preuve.csv, named here by
+// its hash; the technical dossier of a recipient carries them for one line.
 type TreesExport struct {
-	Tool        string       `json:"tool"`
-	Version     string       `json:"version"`
-	GeneratedAt time.Time    `json:"generatedAt"`
-	Bundle      string       `json:"bundle"`
-	Campaign    string       `json:"campaign"`
-	Trees       []TreeExport `json:"trees"`
-	Rules       Rules        `json:"rules"`
+	Tool        string            `json:"tool"`
+	Version     string            `json:"version"`
+	GeneratedAt time.Time         `json:"generatedAt"`
+	Bundle      string            `json:"bundle"`
+	Campaign    string            `json:"campaign"`
+	Scope       string            `json:"scope"`
+	Opening     *RecordExport     `json:"opening,omitempty"`
+	Closing     *RecordExport     `json:"closing,omitempty"`
+	Files       map[string]string `json:"files"` // delivered file → SHA-256
+	Trees       []TreeExport      `json:"trees"`
+	Rules       Rules             `json:"rules"`
 }
 
 // TreesExport assembles every tree of the campaign with its leaves, token
@@ -335,11 +364,51 @@ func (w *Workspace) TreesExport(ctx context.Context) (*TreesExport, error) {
 		return nil, ErrNotProof
 	}
 	b := w.Bundle
-	if err := b.ForEachRow(func(r bundle.Row) error { b.CheckRow(r); return ctx.Err() }); err != nil {
+	// Which line and fact each leaf comes from.
+	type origin struct{ msID, kind string }
+	origins := map[string]map[int]origin{}
+	note := func(tree, index, msID, kind string) {
+		if tree == "" {
+			return
+		}
+		i, err := strconv.Atoi(index)
+		if err != nil {
+			return
+		}
+		if origins[tree] == nil {
+			origins[tree] = map[int]origin{}
+		}
+		origins[tree][i] = origin{msID, kind}
+	}
+	if err := b.ForEachRow(func(r bundle.Row) error {
+		b.CheckRow(r)
+		note(r["emission_tree"], r["emission_index"], r["ms_id"], "emission")
+		if r["delivery_leaf"] != "" {
+			note(r["delivery_tree"], r["delivery_index"], r["ms_id"], "delivery")
+		}
+		if r["correction_leaf"] != "" {
+			note(r["correction_tree"], r["correction_index"], r["ms_id"], "correction")
+		}
+		return ctx.Err()
+	}); err != nil {
 		return nil, err
 	}
 	rules, _ := FormatRules()
-	out := &TreesExport{Tool: Tool, Version: Version, GeneratedAt: time.Now(), Bundle: w.Path, Campaign: b.CampaignID(), Rules: rules}
+	out := &TreesExport{Tool: Tool, Version: Version, GeneratedAt: time.Now(), Bundle: w.Path, Campaign: b.CampaignID(), Rules: rules, Files: map[string]string{},
+		Scope: "Tous les arbres de la campagne avec leurs feuilles (empreintes), leurs jetons et leurs ancrages, les feuilles d'ouverture et de clôture en clair, et les empreintes des fichiers livrés. Les faits de chaque destinataire, qui produisent ses feuilles, sont dans preuve.csv (empreinte ci-dessous) ou dans le dossier technique du destinataire."}
+	record := func(r *bundle.Record) *RecordExport {
+		if r == nil {
+			return nil
+		}
+		vals := leafv.Values(r.Fields, r.Facts)
+		return &RecordExport{Kind: r.Kind, Tree: r.Tree.Name, Prefix: r.Prefix, Fields: r.Fields, Values: vals, Preimage: leafv.Preimage(r.Prefix, vals), Hash: r.LeafHash}
+	}
+	out.Opening, out.Closing = record(b.Opening), record(b.Closing)
+	for _, name := range []string{"resultat.csv", "preuve.csv", "trees.csv", "rapport.pdf", "opening.json", "closing.json", "pieces.csv", "GUIDE-TECHNIQUE.md"} {
+		if data, err := os.ReadFile(filepath.Join(b.Dir, name)); err == nil {
+			out.Files[name] = leafv.SHA256Hex(data)
+		}
+	}
 	for _, t := range b.Trees {
 		e := TreeExport{Name: t.Name, Stage: t.Stage, Seq: t.Seq, LeafCount: t.LeafCount, Root: t.Root, PrevTree: t.PrevTree, PrevRoot: t.PrevRoot, PrevTSASHA256: t.PrevTSASHA,
 			TSAFile: t.TSAFile, TSASHA256: t.TSASHA, TSAProvider: t.TSAProvider, TSASerial: t.TSASerial, TSATime: t.TSATime,
@@ -347,9 +416,17 @@ func (w *Workspace) TreesExport(ctx context.Context) (*TreesExport, error) {
 		if leaves, err := b.LeavesOf(t); err != nil {
 			e.Error = err.Error()
 		} else {
-			e.Leaves = leaves
 			e.LeafCount = len(leaves)
 			e.RootRecomputed, _ = merklev.Root(leaves)
+			for i, h := range leaves {
+				ref := LeafRef{Index: i, Hash: h, Kind: t.Stage}
+				if o, ok := origins[t.Name][i]; ok {
+					ref.MsID, ref.Kind = o.msID, o.kind
+				} else if i == 0 && (t.Stage == "emission" || t.Stage == "delivery") {
+					ref.Kind = "link"
+				}
+				e.Leaves = append(e.Leaves, ref)
+			}
 		}
 		if t.TSAFile != "" {
 			if data, err := os.ReadFile(filepath.Join(b.Dir, t.TSAFile)); err == nil {
