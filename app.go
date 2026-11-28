@@ -20,6 +20,7 @@ import (
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
 	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
+	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 	"github.com/mailstone/mailstone-notify-verify/internal/verify"
 )
 
@@ -576,4 +577,54 @@ type Formats struct {
 func (a *App) GetFormats() Formats {
 	r, l := verify.FormatRules()
 	return Formats{Rules: r, Leaves: l}
+}
+
+// ------------------------------------------------------------ token tool
+
+// TokenCheck is the reading of one timestamp token file (.tsr, a response,
+// or a bare token), as the Merkle and timestamp tabs of MailStone Verifier
+// do: the authority, the time, the imprint it covers, the signature and
+// the chain, and whether it covers an expected hash when one is given.
+type TokenCheck struct {
+	Path           string `json:"path"`
+	Size           int64  `json:"size"`
+	SHA256         string `json:"sha256"`
+	Serial         string `json:"serial"`
+	Time           string `json:"time"`
+	Signer         string `json:"signer"`
+	Issuer         string `json:"issuer"`
+	HashAlgo       string `json:"hashAlgo"`
+	Imprint        string `json:"imprint"`
+	ExpectedHash   string `json:"expectedHash"`
+	CoversExpected bool   `json:"coversExpected"`
+	SignatureOK    bool   `json:"signatureOk"`
+	SignatureNote  string `json:"signatureNote"`
+	ChainOK        bool   `json:"chainOk"`
+	ChainNote      string `json:"chainNote"`
+	Anchor         string `json:"anchor"`
+}
+
+// CheckToken reads and verifies a timestamp token file. expectedHash may
+// be empty: the token is then read for what it is, without coverage check.
+func (a *App) CheckToken(path, expectedHash string) (*TokenCheck, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	expected := strings.ToLower(strings.TrimSpace(expectedHash))
+	r, err := tsav.Verify(data, expected)
+	if err != nil {
+		if r2, err2 := tsav.VerifyToken(data, expected); err2 == nil {
+			r = r2
+		} else {
+			return nil, err
+		}
+	}
+	d, _ := hashFile(path)
+	c := &TokenCheck{Path: path, Serial: r.Serial, Time: r.GenTime.UTC().Format(time.RFC3339), Signer: r.Signer, Issuer: r.Issuer, HashAlgo: r.HashAlgo, Imprint: r.Imprint,
+		ExpectedHash: expected, CoversExpected: expected != "" && r.CoversHash, SignatureOK: r.SignatureOK, SignatureNote: r.SignatureNote, ChainOK: r.ChainOK, ChainNote: r.ChainNote, Anchor: r.Anchor}
+	if d != nil {
+		c.Size, c.SHA256 = d.Size, d.SHA256
+	}
+	return c, nil
 }

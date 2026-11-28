@@ -1,0 +1,272 @@
+package verify
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/testbundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
+)
+
+// buildSynthetic writes a synthetic bundle and trusts its throwaway
+// authority for this test process only.
+func buildSynthetic(t *testing.T, opts testbundle.Options) *testbundle.Bundle {
+	t.Helper()
+	b, err := testbundle.Build(t.TempDir(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tsav.AddAnchors(b.AnchorsPEM); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestSyntheticBundleIsCompliant(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 5, Correction: true, Attachment: true})
+	w, err := Open(context.Background(), b.Dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := w.Summary()
+	if s.Campaign != b.Campaign || s.Closing == nil || !s.MessagesProvided || s.Trees != 5 || s.TreesByStage["delivery"] != 2 {
+		t.Fatalf("summary %+v", s)
+	}
+	res, err := w.VerifyBundle(context.Background(), Options{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := res.Report
+	if !res.OK() {
+		t.Fatalf("not compliant: %v\n%s", rep.Problems, strings.Join(res.Summary, "\n"))
+	}
+	if rep.Lines != 5 || rep.LinesOK != 5 || rep.Trees != 5 || rep.TreesOK != 5 || rep.Tokens != 5 || rep.TokensOK != 5 ||
+		!rep.MessagesChecked || rep.MessagesOK != 5 || !rep.ReceivedChecked || !rep.ReceivedOK || !rep.ClosingOK || rep.Seal == nil || rep.Seal.Signed {
+		t.Fatalf("report %+v", rep)
+	}
+	for _, tr := range rep.TreeResults {
+		if !tr.TokenOK || tr.TokenAnchor == "" {
+			t.Fatalf("tree %s: token %q anchor %q", tr.Name, tr.TokenNote, tr.TokenAnchor)
+		}
+	}
+	pv := filepath.Join(t.TempDir(), "pv.pdf")
+	if err := res.WriteProcesVerbal(pv); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(pv); err != nil || fi.Size() < 1000 {
+		t.Fatalf("procès-verbal: %v", err)
+	}
+	// Every line verifies; the corrected line carries three leaves.
+	for i, l := range b.Lines {
+		lr, err := w.VerifyLine(context.Background(), l.MsID, LineOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !lr.OK || !lr.Message.OK || !lr.Message.Provided {
+			t.Fatalf("line %s: %s\n%s", l.MsID, lr.Verdict, strings.Join(lr.Trace, "\n"))
+		}
+		if want := 2; i == 1 && len(lr.Leaves) != 3 || i != 1 && len(lr.Leaves) != want {
+			t.Fatalf("line %s: %d leaves", l.MsID, len(lr.Leaves))
+		}
+		if i == 0 && len(lr.Message.Pieces) != 1 {
+			t.Fatalf("line %s: attachment expected, got %+v", l.MsID, lr.Message.Pieces)
+		}
+	}
+	doc := filepath.Join(t.TempDir(), "ligne.pdf")
+	lr, _ := w.VerifyLine(context.Background(), b.Lines[1].MsID, LineOptions{})
+	if err := lr.WriteDocument(doc); err != nil {
+		t.Fatal(err)
+	}
+	// The technical dossier: pre-images hash to the leaves, Verifier blocks rebuild the roots.
+	d, err := w.LineDossier(context.Background(), b.Lines[1].MsID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Leaves) != 4 || d.Guide == "" || !d.Message.OK {
+		t.Fatalf("dossier: %d leaves, guide %q, message ok %v", len(d.Leaves), d.Guide, d.Message.OK)
+	}
+	for _, l := range d.Leaves {
+		if sum := sha256.Sum256([]byte(l.Preimage)); hex.EncodeToString(sum[:]) != l.Hash || !l.HashOK || !l.PathOK || l.Verifier == nil {
+			t.Fatalf("%s: dossier inconsistent", l.Kind)
+		}
+		if l.Token == nil || !l.Token.CoversRoot || !l.Token.SignatureOK || !l.Token.ChainOK {
+			t.Fatalf("%s: token %+v", l.Kind, l.Token)
+		}
+	}
+	e, err := w.TreesExport(context.Background())
+	if err != nil || len(e.Trees) != 5 {
+		t.Fatalf("trees export: %v", err)
+	}
+	for _, tr := range e.Trees {
+		if tr.RootRecomputed != tr.Root || tr.TSABase64 == "" {
+			t.Fatalf("tree %s", tr.Name)
+		}
+	}
+	tl := w.Timeline()
+	if len(tl) != 5 || tl[0].Stage != "open" || tl[len(tl)-1].Stage != "close" || tl[1].Messages != 5 {
+		t.Fatalf("timeline %+v", tl)
+	}
+	hits, n, err := w.FindLines("EXEMPLE", 10)
+	if err != nil || n != 1 || hits[0].Field != "Prénom NOM" {
+		t.Fatalf("search: %v %d %+v", err, n, hits)
+	}
+}
+
+func TestSyntheticBundleUnclosedAndWithoutMessages(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 3, Unclosed: true})
+	// The messages archive is handed over later: the bundle is verified without it.
+	os.RemoveAll(filepath.Join(b.Dir, "messages"))
+	os.RemoveAll(filepath.Join(b.Dir, "recu"))
+	w, err := Open(context.Background(), b.Dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := w.VerifyBundle(context.Background(), Options{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK() || res.Report.MessagesChecked || res.Report.ReceivedChecked || res.Report.Trees != 3 || w.Summary().Closing != nil {
+		t.Fatalf("report %+v problems %v", res.Report, res.Report.Problems)
+	}
+}
+
+func tamper(t *testing.T, path string, f func([]byte) []byte) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, f(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyntheticBundleTamperedIsRefused(t *testing.T) {
+	cases := []struct {
+		name   string
+		alter  func(dir string)
+		expect string
+	}{
+		{"un octet de preuve.csv", func(dir string) {
+			tamper(t, filepath.Join(dir, "preuve.csv"), func(d []byte) []byte { return []byte(strings.Replace(string(d), "250 2.0.0 OK;", "250 2.0.0 KO;", 1)) })
+		}, "emission leaf differs"},
+		{"un jeton remplacé par un autre", func(dir string) {
+			a, _ := os.ReadFile(filepath.Join(dir, "tsa", "emission-1.tsr"))
+			os.WriteFile(filepath.Join(dir, "tsa", "delivery-1.tsr"), a, 0o644)
+		}, "tsa_sha256 does not match"},
+		{"la feuille de clôture", func(dir string) {
+			tamper(t, filepath.Join(dir, "closing.json"), func(d []byte) []byte {
+				s := string(d)
+				i := strings.Index(s, `"result_sha256": "`) + len(`"result_sha256": "`)
+				c := "0"
+				if s[i] == '0' {
+					c = "1"
+				}
+				return []byte(s[:i] + c + s[i+1:])
+			})
+		}, "closing"},
+		{"un message modifié", func(dir string) {
+			entries, _ := os.ReadDir(filepath.Join(dir, "messages"))
+			p := filepath.Join(dir, "messages", entries[len(entries)-1].Name())
+			tamper(t, p, func(d []byte) []byte { return []byte(strings.Replace(string(d), "avis de test", "avis de TEST", 1)) })
+		}, "message"},
+		{"un fichier reçu modifié", func(dir string) {
+			tamper(t, filepath.Join(dir, "recu", "template.txt"), func(d []byte) []byte { return append(d, '!') })
+		}, "recu/template.txt is not the file"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := buildSynthetic(t, testbundle.Options{Lines: 3, Correction: true})
+			c.alter(b.Dir)
+			w, err := Open(context.Background(), b.Dir, OpenOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := w.VerifyBundle(context.Background(), Options{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.OK() {
+				t.Fatalf("tampered bundle accepted")
+			}
+			if !strings.Contains(strings.Join(res.Report.Problems, "\n"), c.expect) {
+				t.Fatalf("problems %v do not mention %q", res.Report.Problems, c.expect)
+			}
+			if last := res.Summary[len(res.Summary)-1]; last != "VERDICT  NON CONFORME" {
+				t.Fatalf("verdict line %q", last)
+			}
+		})
+	}
+}
+
+func TestSyntheticBundleAsZip(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 3})
+	zipPath := filepath.Join(t.TempDir(), b.Campaign+"-preuve.zip")
+	f, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	err = filepath.Walk(b.Dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(b.Dir, path)
+		wr, err := zw.Create(filepath.ToSlash(rel))
+		if err != nil {
+			return err
+		}
+		src, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		_, err = io.Copy(wr, src)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw.Close()
+	f.Close()
+	w, err := Open(context.Background(), zipPath, OpenOptions{WorkDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.Extracted || w.Kind != Proof {
+		t.Fatalf("%+v", w)
+	}
+	res, err := w.VerifyBundle(context.Background(), Options{}, nil)
+	if err != nil || !res.OK() {
+		t.Fatalf("zip: %v %v", err, res.Report.Problems)
+	}
+}
+
+func TestSyntheticTokenNeedsItsAuthority(t *testing.T) {
+	// A token of the throwaway authority, verified before the authority is
+	// trusted, must fail on the chain: the verifier trusts no unknown TSA.
+	auth, err := testbundle.NewAuthority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := strings.Repeat("ab", 32)
+	tok, _, err := auth.Token(root, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tsav.Verify(tok, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.CoversHash || !r.SignatureOK || r.ChainOK {
+		t.Fatalf("covers %v signature %v chain %v (%s)", r.CoversHash, r.SignatureOK, r.ChainOK, r.ChainNote)
+	}
+}

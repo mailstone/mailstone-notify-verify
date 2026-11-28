@@ -91,6 +91,7 @@ main.go, app.go         l'application de bureau (Wails) : fenêtre, liaisons ave
 frontend/               la page de l'application : index.html, app.js, i18n.js (FR, EN), style.css
 build/                  icônes et ressources de construction (Windows, Linux, macOS)
 cmd/msn-verify/         la commande : analyse des arguments, affichage
+internal/testbundle/    dossier de preuve synthétique et autorité d'horodatage de test, pour les tests seulement
 internal/verify/        le moteur commun à la commande et à l'application de bureau : ouverture d'un dossier
                         ou d'une archive, vérification d'une campagne, d'une synthèse ou d'une ligne, recherche,
                         préparation des documents
@@ -100,7 +101,7 @@ internal/pdfv/          procès-verbal et document de preuve
 scripts/mentions-tiers.sh   régénère THIRD-PARTY-NOTICES.md
 ```
 
-Tests : `make test`. La commande ne dépend d'aucune bibliothèque graphique et se compile sans cgo pour les cinq cibles ; seule l'application de bureau a besoin de GTK et WebKitGTK sous Linux.
+Tests : `make test` rejoue la chaîne complète sur un dossier de preuve synthétique construit par les tests (`internal/testbundle`, adresses `example.test`, autorité d'horodatage de test reconnue par le processus de test seulement) : dossier conforme, cinq altérations refusées, archive zip, commande ; `MSNV_REAL_BUNDLE=<dossier>` rejoue aussi sur un dossier réel. La commande ne dépend d'aucune bibliothèque graphique et se compile sans cgo pour les cinq cibles ; seule l'application de bureau a besoin de GTK et WebKitGTK sous Linux.
 
 ### Mentions des tiers, sécurité, licence
 
@@ -178,6 +179,7 @@ main.go, app.go         the desktop application (Wails): window, bindings with t
 frontend/               the application's page: index.html, app.js, i18n.js (FR, EN), style.css
 build/                  icons and build resources (Windows, Linux, macOS)
 cmd/msn-verify/         the command: argument parsing, printing
+internal/testbundle/    synthetic proof bundle and test timestamping authority, for the tests only
 internal/verify/        the engine shared by the command and the desktop application: opening a folder or an
                         archive, verifying a campaign, a summary or one line, searching, preparing the documents
 internal/bundle/        reading the proof bundle and its checks (leaves, trees, tokens, seal, closing, messages)
@@ -186,7 +188,7 @@ internal/pdfv/          procès-verbal and proof document
 scripts/mentions-tiers.sh   regenerates THIRD-PARTY-NOTICES.md
 ```
 
-Tests: `make test`. The command depends on no graphical library and builds without cgo for the five targets; only the desktop application needs GTK and WebKitGTK on Linux.
+Tests: `make test` replays the whole chain on a synthetic proof bundle built by the tests (`internal/testbundle`, `example.test` addresses, a test timestamping authority trusted by the test process only): compliant bundle, five tamperings refused, zip archive, command; `MSNV_REAL_BUNDLE=<folder>` also replays on a real bundle. The command depends on no graphical library and builds without cgo for the five targets; only the desktop application needs GTK and WebKitGTK on Linux.
 
 ### Third-party notices, security, licence
 

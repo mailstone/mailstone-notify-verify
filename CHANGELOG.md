@@ -23,6 +23,12 @@ Première version de recette de l'application de bureau, et reprise de la comman
 - **Export des arbres de la campagne** (JSON) : chaque arbre avec ses feuilles dans l'ordre, sa racine recalculée, son
   jeton et sa transaction.
 - Bouton vers le guide technique écrit dans l'archive ; panneau « Formats de la preuve » dans À propos.
+- **Vérifier un jeton d'horodatage** (mode avancé) : un fichier `.tsr` au choix, autorité, date, empreinte couverte,
+  signature, chaîne de confiance, et couverture d'une empreinte attendue, comme dans MailStone Verifier.
+- **Dossier de preuve synthétique pour les tests** (`internal/testbundle`) : lignes `example.test`, messages avec et
+  sans pièce jointe, correction, arbres chaînés, enregistrements d'ouverture et de clôture, rapport, jetons RFC 3161
+  d'une autorité de test créée avec le dossier et reconnue par le processus de test seulement. La suite de tests
+  rejoue la chaîne complète (conforme, cinq altérations refusées, archive zip, commande) sans donnée réelle ni réseau.
 - Recherche d'un destinataire : la colonne « Trouvé dans » dit où le texte cherché a été trouvé, surligné.
 - Moteur commun `internal/verify`, partagé par la commande et l'application.
 

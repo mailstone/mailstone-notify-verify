@@ -552,6 +552,31 @@ async function exportTrees() {
     catch (e) { fail(e, t('journal.a.saveTrees')); }
 }
 
+// checkToken reads a timestamp token file and shows what it says.
+async function checkToken() {
+    try {
+        const path = await Go().ChooseFile(t('dialog.token'), t('filter.tsr'), '*.tsr;*.tst;*');
+        if (!path) return;
+        const r = await Go().CheckToken(path, $('token-expected').value.trim());
+        const ok = (b) => `<span class="${b ? 'ok' : 'ko'}">${b ? '✓' : '✗'}</span>`;
+        const rows = [
+            [t('tool.token.file'), `<code>${esc(r.path)}</code> · ${esc(fmtBytes(r.size))} · <code>${esc(r.sha256)}</code>`],
+            [t('tool.token.authority'), esc(r.signer || '—')],
+            [t('tool.token.issuer'), esc(r.issuer || '—')],
+            [t('tool.token.time'), `${esc(fmtDate(r.time))} <span class="muted">${esc(fmtUTC(r.time))}</span>`],
+            [t('leaf.serial'), esc(r.serial || '—')],
+            [t('tool.token.imprint'), `<code>${esc(r.imprint)}</code> <span class="muted">${esc(r.hashAlgo || '')}</span>`],
+            [t('tool.token.covers'), r.expectedHash ? ok(r.coversExpected) : `<span class="muted">${esc(t('tool.token.notGiven'))}</span>`],
+            [t('tool.token.signature'), `${ok(r.signatureOk)} ${esc(r.signatureNote || '')}`],
+            [t('tool.token.chain'), `${ok(r.chainOk)} ${esc(r.chainNote || '')}${r.anchor ? ' · ' + esc(r.anchor) : ''}`],
+        ];
+        $('token-result').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('');
+        $('token-result').hidden = false;
+        const good = r.signatureOk && r.chainOk && (!r.expectedHash || r.coversExpected);
+        journalAdd('token', `${path} · ${r.signer || '?'} · ${fmtUTC(r.time)} · ${good ? t('common.ok') : t('common.ko')}`, good);
+    } catch (e) { fail(e, t('tool.token.title')); }
+}
+
 async function saveLinePDF() {
     try { const p = await Go().SaveLineDocument(t('dialog.saveLine'), t('filter.pdf')); journalAdd('saveLine', p, true); toast(t('result.saved', { path: p }), { path: p }); }
     catch (e) { fail(e, t('journal.a.saveLine')); }
@@ -635,6 +660,7 @@ async function init() {
     $('save-dossier').onclick = saveDossier;
     $('export-trees').onclick = exportTrees;
     $('open-guide').onclick = () => Go().OpenGuide().catch((e) => fail(e, t('adv.openGuide')));
+    $('token-choose').onclick = checkToken;
     $('export-journal-txt').onclick = () => exportJournal('txt');
     $('export-journal-json').onclick = () => exportJournal('json');
     document.addEventListener('languagechange', renderAll);

@@ -1,0 +1,470 @@
+// Package testbundle builds a synthetic MailStone Notify proof bundle for
+// the tests: a few lines to example.test addresses, their messages, the
+// proof file, the trees, the opening and closing records, a report, and
+// RFC 3161 tokens issued by a throwaway authority created with the bundle.
+// Everything follows the published format the verifier re-implements
+// (GUIDE-TECHNIQUE.md of every real archive). Only tests import this
+// package: the delivered binaries never trust the throwaway authority.
+package testbundle
+
+import (
+	"bytes"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/digitorus/timestamp"
+	"github.com/go-pdf/fpdf"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
+	"github.com/mailstone/mailstone-notify-verify/internal/merklev"
+	"github.com/mailstone/mailstone-notify-verify/internal/msgv"
+)
+
+// Authority is a throwaway timestamping authority: a root CA and a
+// timestamping unit certificate it issued, both created in memory.
+type Authority struct {
+	CA     *x509.Certificate
+	CAKey  *rsa.PrivateKey
+	TSU    *x509.Certificate
+	TSUKey *rsa.PrivateKey
+	// PEM is the root certificate, what the verifier must trust (tsav.AddAnchors).
+	PEM    []byte
+	serial int64
+}
+
+// NewAuthority creates the root and the timestamping unit.
+func NewAuthority() (*Authority, error) {
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	caTpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Autorité racine de test MailStone Notify Verify", Organization: []string{"Test"}},
+		NotBefore: now.Add(-72 * time.Hour), NotAfter: now.Add(10 * 365 * 24 * time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTpl, caTpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, err
+	}
+	ca, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		return nil, err
+	}
+	tsuKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, err
+	}
+	tsuTpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "Unité d'horodatage de test", Organization: []string{"Test"}},
+		NotBefore: now.Add(-72 * time.Hour), NotAfter: now.Add(5 * 365 * 24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
+	}
+	tsuDER, err := x509.CreateCertificate(rand.Reader, tsuTpl, ca, &tsuKey.PublicKey, caKey)
+	if err != nil {
+		return nil, err
+	}
+	tsu, err := x509.ParseCertificate(tsuDER)
+	if err != nil {
+		return nil, err
+	}
+	return &Authority{CA: ca, CAKey: caKey, TSU: tsu, TSUKey: tsuKey, PEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), serial: 1000}, nil
+}
+
+// Token issues a timestamp response over a root (hexadecimal SHA-256), at
+// the given time. It returns the DER response (the .tsr file) and the serial.
+func (a *Authority) Token(rootHex string, at time.Time) ([]byte, string, error) {
+	root, err := hex.DecodeString(rootHex)
+	if err != nil || len(root) != 32 {
+		return nil, "", fmt.Errorf("root %q is not a SHA-256", rootHex)
+	}
+	a.serial++
+	ts := timestamp.Timestamp{HashAlgorithm: crypto.SHA256, HashedMessage: root, Time: at, SerialNumber: big.NewInt(a.serial),
+		Policy: asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 99999, 1, 1}, Certificates: []*x509.Certificate{a.CA}, AddTSACertificate: true}
+	resp, err := ts.CreateResponse(a.TSU, a.TSUKey)
+	if err != nil {
+		return nil, "", err
+	}
+	return resp, strconv.FormatInt(a.serial, 10), nil
+}
+
+// Options of Build.
+type Options struct {
+	Lines      int  // recipients (default 4)
+	Correction bool // the second line is refused, then delivered in a later tree
+	Attachment bool // the first message carries an attachment (detached form)
+	Unclosed   bool // no closing record (a bundle delivered before closing)
+	Now        time.Time
+}
+
+// Line is one recipient of the synthetic campaign.
+type Line struct {
+	MsID, Recipient, Name, Status string
+}
+
+// Bundle is what Build produced.
+type Bundle struct {
+	Dir        string
+	Campaign   string
+	Lines      []Line
+	Authority  *Authority
+	AnchorsPEM []byte
+	Trees      []string // in token order: open-1, emission-1, delivery-1[, delivery-2][, close-1]
+}
+
+type tree struct {
+	name, stage        string
+	seq                int
+	leaves             []string
+	root               string
+	prevTree, prevRoot string
+	prevTSASHA         string
+	tsaFile, tsaSHA    string
+	tsaSerial, tsaTime string
+	closedAt           string
+}
+
+const proofHeader = "ms_id;campaign_id;recipient_email;customer_ref;message_id;content_hash;attachments;attachments_hash;message_hash;submitted_at;relay;relay_ref;relay_response;emission_leaf;emission_tree;emission_index;delivery_status;smtp_code;smtp_response;delivered_at;try_count;provider_event_id;delivery_leaf;delivery_tree;delivery_index;correction_status;correction_smtp_code;correction_smtp_response;correction_delivered_at;correction_try_count;correction_event_id;correction_leaf;correction_tree;correction_index"
+
+const treesHeader = "tree;stage;seq;root;leaf_count;closed_at;prev_tree;prev_root;prev_tsa_sha256;tsa_file;tsa_sha256;tsa_provider;tsa_serial;tsa_time;tsa_fallback;stellar_network;stellar_tx;stellar_ledger;stellar_time;status"
+
+func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func write(dir, name string, data []byte) error {
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, data, 0o644)
+}
+
+func sha(b []byte) string { return leafv.SHA256Hex(b) }
+
+// Build writes a synthetic proof bundle into dir.
+func Build(dir string, opts Options) (*Bundle, error) {
+	if opts.Lines <= 0 {
+		opts.Lines = 4
+	}
+	if opts.Now.IsZero() {
+		opts.Now = time.Now().Add(-2 * time.Hour)
+	}
+	auth, err := NewAuthority()
+	if err != nil {
+		return nil, err
+	}
+	campaign := fmt.Sprintf("%s-%s-4%s-8%s-%s", randHex(4), randHex(2), randHex(2)[1:], randHex(2)[1:], randHex(6))
+	short := campaign[:8]
+	b := &Bundle{Dir: dir, Campaign: campaign, Authority: auth, AnchorsPEM: auth.PEM}
+	t0 := opts.Now
+
+	// 1. What the customer handed over.
+	names := []string{"Alice EXEMPLE", "Bruno MODÈLE", "Chloé TÉMOIN", "David ESSAI", "Emma PREUVE", "Félix JALON", "Gaëlle REPÈRE", "Hugo ÉTALON"}
+	var input bytes.Buffer
+	input.WriteString("Civilité;Prénom NOM;Adresse mail\n")
+	for i := 0; i < opts.Lines; i++ {
+		name := names[i%len(names)]
+		if i >= len(names) {
+			name = fmt.Sprintf("%s %d", name, i)
+		}
+		civ := "Mme"
+		if i%2 == 1 {
+			civ = "M."
+		}
+		addr := strings.ToLower(strings.Fields(name)[0]) + strconv.Itoa(i+1) + "@example.test"
+		addr = strings.NewReplacer("é", "e", "ë", "e", "è", "e").Replace(addr)
+		input.WriteString(civ + ";" + name + ";" + addr + "\n")
+		b.Lines = append(b.Lines, Line{MsID: fmt.Sprintf("%s-%07d", short, i+1), Recipient: addr, Name: name})
+	}
+	html := []byte("<html><body><p>Bonjour {{.Nom}},</p><p>Ceci est un avis de test.</p></body></html>\n")
+	text := []byte("Bonjour {{.Nom}},\n\nCeci est un avis de test.\n")
+	for name, data := range map[string][]byte{"recu/input.csv": input.Bytes(), "recu/template.html": html, "recu/template.txt": text} {
+		if err := write(dir, name, data); err != nil {
+			return nil, err
+		}
+	}
+	var pieces []msgv.Piece
+	piecesCSV := "sha256;nom;taille\n"
+	manifest := "none"
+	if opts.Attachment {
+		data := []byte("Avis de test : document joint.\n" + strings.Repeat("Ligne de remplissage pour dépasser une ligne de base64.\n", 4))
+		p := msgv.Piece{Name: "avis.txt", SHA256: sha(data), Size: int64(len(data))}
+		pieces = []msgv.Piece{p}
+		if err := write(dir, "pieces/"+p.SHA256, data); err != nil {
+			return nil, err
+		}
+		piecesCSV += p.SHA256 + ";" + p.Name + ";" + strconv.FormatInt(p.Size, 10) + "\n"
+		lines := []string{p.SHA256 + "\t" + p.Name + "\n"}
+		sort.Strings(lines)
+		manifest = sha([]byte(strings.Join(lines, "")))
+	}
+	if err := write(dir, "pieces.csv", []byte(piecesCSV)); err != nil {
+		return nil, err
+	}
+
+	// 2. The opening record, sealed before the first message.
+	openFacts := map[string]string{"campaign_id": campaign, "input_sha256": sha(input.Bytes()), "html_sha256": sha(html), "text_sha256": sha(text),
+		"subject": "Avis de test", "attachments_manifest_sha256": manifest, "line_count": strconv.Itoa(opts.Lines), "created_at": stamp(t0)}
+	openLeaf := leafv.FromMap(leafv.Open, leafv.OpenFields, openFacts)
+	open := &tree{name: "open-1", stage: "open", seq: 1, leaves: []string{openLeaf}, root: openLeaf}
+	if err := b.anchor(open, t0.Add(5*time.Second)); err != nil {
+		return nil, err
+	}
+	if err := writeRecord(dir, "opening.json", "open", leafv.Open, leafv.OpenFields, openFacts, openLeaf, open); err != nil {
+		return nil, err
+	}
+
+	// 3. The messages and the emission leaves.
+	pieceDir = filepath.Join(dir, "pieces")
+	rows := make([]map[string]string, opts.Lines)
+	emission := &tree{name: "emission-1", stage: "emission", seq: 1}
+	emission.link(open)
+	for i, l := range b.Lines {
+		msgID := fmt.Sprintf("%s.%s.%s@example.test", short, l.MsID, randHex(3))
+		var linePieces []msgv.Piece
+		if i == 0 && opts.Attachment {
+			linePieces = pieces
+		}
+		stored, exact := message(campaign, l, msgID, opts.Now.Add(time.Duration(i)*time.Second), linePieces)
+		if linePieces != nil {
+			if err := write(dir, "messages/"+l.MsID+".eml.sans-pieces", stored); err != nil {
+				return nil, err
+			}
+		} else if err := write(dir, "messages/"+l.MsID+".eml", exact); err != nil {
+			return nil, err
+		}
+		attachNames := ""
+		for _, p := range linePieces {
+			attachNames += p.Name
+		}
+		row := map[string]string{"ms_id": l.MsID, "campaign_id": campaign, "recipient_email": l.Recipient, "customer_ref": l.Name, "message_id": msgID,
+			"content_hash": randHex(32), "attachments": attachNames, "attachments_hash": msgv.AttachmentsHash(linePieces), "message_hash": sha(exact),
+			"submitted_at": stamp(t0.Add(time.Duration(10+2*i) * time.Second)), "relay": "tem", "relay_ref": randHex(8), "relay_response": "250 2.0.0 OK"}
+		row["emission_leaf"] = leafv.FromMap(leafv.Emission, leafv.EmissionFields, row)
+		row["emission_tree"], row["emission_index"] = emission.name, strconv.Itoa(len(emission.leaves))
+		emission.leaves = append(emission.leaves, row["emission_leaf"])
+		rows[i] = row
+	}
+	if err := b.anchor(emission, t0.Add(time.Duration(20+2*opts.Lines)*time.Second)); err != nil {
+		return nil, err
+	}
+
+	// 4. The answers of the recipients' servers and the delivery leaves.
+	delivery := &tree{name: "delivery-1", stage: "delivery", seq: 1}
+	delivery.link(open)
+	for i, row := range rows {
+		status, code, resp := "delivered", "250", "250 2.0.0 OK: queued as "+randHex(6)
+		switch {
+		case i == opts.Lines-1 && opts.Lines > 1:
+			status, code, resp = "mailbox_not_found", "550", "550 5.1.1 The email account that you tried to reach does not exist"
+		case i == 1 && opts.Correction:
+			status, code, resp = "dropped", "550", "550 5.7.1 Service refuse. Veuillez essayer plus tard."
+		}
+		row["delivery_status"], row["smtp_code"], row["smtp_response"] = status, code, resp
+		row["delivered_at"], row["try_count"], row["provider_event_id"] = stamp(t0.Add(time.Duration(60+5*i)*time.Second)), "1", randHex(8)
+		row["delivery_leaf"] = leafv.FromMap(leafv.Delivery, leafv.DeliveryFields, row)
+		row["delivery_tree"], row["delivery_index"] = delivery.name, strconv.Itoa(len(delivery.leaves))
+		delivery.leaves = append(delivery.leaves, row["delivery_leaf"])
+		b.Lines[i].Status = status
+	}
+	if err := b.anchor(delivery, t0.Add(time.Duration(120+5*opts.Lines)*time.Second)); err != nil {
+		return nil, err
+	}
+	trees := []*tree{emission, delivery}
+	if opts.Correction && opts.Lines > 1 {
+		row := rows[1]
+		corr := &tree{name: "delivery-2", stage: "delivery", seq: 2}
+		corr.link(delivery)
+		facts := map[string]string{}
+		for k, v := range row {
+			facts[k] = v
+		}
+		row["correction_status"], row["correction_smtp_code"], row["correction_smtp_response"] = "delivered", "250", "250 2.0.0 OK: queued as "+randHex(6)
+		row["correction_delivered_at"], row["correction_try_count"], row["correction_event_id"] = stamp(t0.Add(40*time.Minute)), "2", randHex(8)
+		facts["delivery_status"], facts["smtp_code"], facts["smtp_response"] = row["correction_status"], row["correction_smtp_code"], row["correction_smtp_response"]
+		facts["delivered_at"], facts["try_count"], facts["provider_event_id"] = row["correction_delivered_at"], row["correction_try_count"], row["correction_event_id"]
+		row["correction_leaf"] = leafv.FromMap(leafv.Delivery, leafv.DeliveryFields, facts)
+		row["correction_tree"], row["correction_index"] = corr.name, strconv.Itoa(len(corr.leaves))
+		corr.leaves = append(corr.leaves, row["correction_leaf"])
+		b.Lines[1].Status = "delivered"
+		if err := b.anchor(corr, t0.Add(41*time.Minute)); err != nil {
+			return nil, err
+		}
+		trees = append(trees, corr)
+	}
+
+	// 5. The delivered files.
+	var proof bytes.Buffer
+	proof.WriteString(proofHeader + "\n")
+	cols := strings.Split(proofHeader, ";")
+	for _, row := range rows {
+		vals := make([]string, len(cols))
+		for i, c := range cols {
+			vals[i] = row[c]
+		}
+		proof.WriteString(strings.Join(vals, ";") + "\n")
+	}
+	var result bytes.Buffer
+	result.WriteString("Civilité;Prénom NOM;Adresse mail;ms_id;ms_statut;ms_date;ms_detail\n")
+	status := map[string]string{"delivered": "Acheminé", "mailbox_not_found": "Adresse inconnue", "dropped": "Refusé par le serveur du destinataire"}
+	for i, l := range b.Lines {
+		inputLine := strings.Split(strings.TrimRight(input.String(), "\n"), "\n")[i+1]
+		row := rows[i]
+		st, date, detail := row["delivery_status"], row["delivered_at"], row["smtp_response"]
+		if row["correction_leaf"] != "" {
+			st, date, detail = row["correction_status"], row["correction_delivered_at"], row["correction_smtp_response"]
+		}
+		_ = l
+		result.WriteString(inputLine + ";" + row["ms_id"] + ";" + status[st] + ";" + date + ";" + detail + "\n")
+	}
+	var treesCSV bytes.Buffer
+	treesCSV.WriteString(treesHeader + "\n")
+	for _, t := range trees {
+		treesCSV.WriteString(strings.Join([]string{t.name, t.stage, strconv.Itoa(t.seq), t.root, strconv.Itoa(len(t.leaves)), t.closedAt, t.prevTree, t.prevRoot, t.prevTSASHA,
+			t.tsaFile, t.tsaSHA, "Autorité de test", t.tsaSerial, t.tsaTime, "false", "testnet", "", "", "", "anchored"}, ";") + "\n")
+	}
+	report, err := reportPDF(campaign, opts.Lines)
+	if err != nil {
+		return nil, err
+	}
+	guide := []byte("# Guide technique (dossier de test)\n\nCe dossier a été produit par les tests de MailStone Notify Verify : adresses example.test, autorité d'horodatage de test. Les règles de la preuve sont celles du guide remis avec chaque archive réelle : feuille = SHA-256 du préfixe et des champs séparés par LF ; arbre = SHA-256(gauche || droite), nœud impair apparié à lui-même, feuille de lien à l'index 0 ; jeton RFC 3161 sur la racine.\n")
+	for name, data := range map[string][]byte{"preuve.csv": proof.Bytes(), "resultat.csv": result.Bytes(), "trees.csv": treesCSV.Bytes(), "rapport.pdf": report, "GUIDE-TECHNIQUE.md": guide} {
+		if err := write(dir, name, data); err != nil {
+			return nil, err
+		}
+	}
+	b.Trees = []string{"open-1", "emission-1", "delivery-1"}
+	if len(trees) == 3 {
+		b.Trees = append(b.Trees, "delivery-2")
+	}
+	if opts.Unclosed {
+		return b, nil
+	}
+
+	// 6. The closing record, sealed after the files were written.
+	closeFacts := map[string]string{"campaign_id": campaign, "result_sha256": sha(result.Bytes()), "proof_sha256": sha(proof.Bytes()), "trees_sha256": sha(treesCSV.Bytes()),
+		"report_sha256": sha(report), "closed_at": stamp(t0.Add(time.Hour))}
+	closeLeaf := leafv.FromMap(leafv.Close, leafv.CloseFields, closeFacts)
+	closing := &tree{name: "close-1", stage: "close", seq: 1, leaves: []string{closeLeaf}, root: closeLeaf}
+	if err := b.anchor(closing, t0.Add(time.Hour+5*time.Second)); err != nil {
+		return nil, err
+	}
+	if err := writeRecord(dir, "closing.json", "close", leafv.Close, leafv.CloseFields, closeFacts, closeLeaf, closing); err != nil {
+		return nil, err
+	}
+	b.Trees = append(b.Trees, "close-1")
+	return b, nil
+}
+
+// link puts the link leaf to prev at index 0.
+func (t *tree) link(prev *tree) {
+	t.prevTree, t.prevRoot, t.prevTSASHA = prev.name, prev.root, prev.tsaSHA
+	t.leaves = []string{leafv.Hash(leafv.Link, []string{strconv.Itoa(prev.seq), prev.root, prev.tsaSHA})}
+}
+
+// anchor closes the tree: root, token, token file.
+func (b *Bundle) anchor(t *tree, at time.Time) error {
+	if t.root == "" {
+		root, err := merklev.Root(t.leaves)
+		if err != nil {
+			return err
+		}
+		t.root = root
+	}
+	tok, serial, err := b.Authority.Token(t.root, at)
+	if err != nil {
+		return err
+	}
+	t.tsaFile, t.tsaSHA, t.tsaSerial, t.tsaTime, t.closedAt = "tsa/"+t.name+".tsr", sha(tok), serial, at.UTC().Format("2006-01-02T15:04:05.000Z"), stamp(at.Add(-time.Second))
+	return write(b.Dir, t.tsaFile, tok)
+}
+
+func writeRecord(dir, name, kind, prefix string, fields []string, facts map[string]string, leaf string, t *tree) error {
+	rec := map[string]any{"kind": kind, "prefix": prefix, "fields": fields, "facts": facts, "leaf_hash": leaf,
+		"tree": map[string]any{"name": t.name, "root": t.root, "tsa_file": t.tsaFile, "tsa_provider": "Autorité de test", "tsa_serial": t.tsaSerial, "tsa_time": t.tsaTime,
+			"stellar_network": "testnet", "stellar_tx": "", "stellar_ledger": 0, "stellar_time": "", "status": "anchored"}}
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return write(dir, name, data)
+}
+
+// message composes the message of a line: the stored form (attachment
+// bodies replaced by their marker) and the exact form (bodies encoded).
+func message(campaign string, l Line, msgID string, at time.Time, pieces []msgv.Piece) (stored, exact []byte) {
+	var h bytes.Buffer
+	h.WriteString("From: Exemple <noreply@example.test>\r\n")
+	h.WriteString("To: " + l.Recipient + "\r\n")
+	h.WriteString("Subject: Avis de test\r\n")
+	h.WriteString("Date: " + at.UTC().Format(time.RFC1123Z) + "\r\n")
+	h.WriteString("Message-ID: <" + msgID + ">\r\n")
+	h.WriteString("X-MailStone-Id: " + l.MsID + "\r\n")
+	h.WriteString("X-MailStone-Campaign: " + campaign + "\r\n")
+	h.WriteString("MIME-Version: 1.0\r\n")
+	body := "Bonjour " + l.Name + ",\r\n\r\nCeci est un avis de test.\r\n"
+	if len(pieces) == 0 {
+		h.WriteString("Content-Type: text/plain; charset=utf-8\r\n\r\n" + body)
+		return h.Bytes(), h.Bytes()
+	}
+	boundary := "msn-" + randHex(8)
+	h.WriteString("Content-Type: multipart/mixed; boundary=\"" + boundary + "\"\r\n\r\n")
+	h.WriteString("--" + boundary + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body + "\r\n")
+	var s, e bytes.Buffer
+	s.Write(h.Bytes())
+	e.Write(h.Bytes())
+	for _, p := range pieces {
+		part := "--" + boundary + "\r\nContent-Type: text/plain; name=\"" + p.Name + "\"\r\nContent-Disposition: attachment; filename=\"" + p.Name + "\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+		s.WriteString(part)
+		e.WriteString(part)
+		s.WriteString(msgv.MarkerPrefix + p.SHA256 + " " + strconv.FormatInt(p.Size, 10) + "\r\n")
+		data, _ := os.ReadFile(filepath.Join(pieceDir, p.SHA256))
+		e.Write(msgv.Encode(data))
+	}
+	s.WriteString("--" + boundary + "--\r\n")
+	e.WriteString("--" + boundary + "--\r\n")
+	return s.Bytes(), e.Bytes()
+}
+
+// pieceDir is where message reads attachment bodies back (set by Build).
+var pieceDir string
+
+func reportPDF(campaign string, lines int) ([]byte, error) {
+	pdf := fpdf.New("P", "mm", "A4", "")
+	pdf.AddPage()
+	pdf.SetFont("Helvetica", "B", 16)
+	pdf.Cell(0, 10, "MailStone Notify - rapport de campagne (dossier de test)")
+	pdf.Ln(12)
+	pdf.SetFont("Helvetica", "", 11)
+	pdf.Cell(0, 8, "Campagne "+campaign)
+	pdf.Ln(8)
+	pdf.Cell(0, 8, fmt.Sprintf("%d destinataires, adresses example.test, autorite d'horodatage de test.", lines))
+	pdf.Ln(8)
+	pdf.Cell(0, 8, "Ce rapport n'est pas cachete : il sert aux tests du verificateur.")
+	var buf bytes.Buffer
+	if err := pdf.Output(&buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}

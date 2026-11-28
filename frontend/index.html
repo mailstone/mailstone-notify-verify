@@ -140,6 +140,17 @@
                         <pre class="log" id="result-command"></pre>
                     </div>
                 </div>
+
+                <!-- Outil : vérifier un jeton d'horodatage (mode avancé) -->
+                <div class="card advanced-only" id="card-token">
+                    <h2 data-i18n="tool.token.title">Vérifier un jeton d'horodatage</h2>
+                    <p class="hint" data-i18n="tool.token.hint">Un fichier .tsr, du dossier tsa/ de l'archive ou reçu par ailleurs : qui l'a émis, quand, quelle empreinte il couvre, et si sa chaîne remonte à une autorité reconnue. Indiquez l'empreinte attendue pour vérifier qu'il la couvre.</p>
+                    <div class="search-row">
+                        <input type="text" id="token-expected" data-i18n-placeholder="tool.token.expected" placeholder="" spellcheck="false" autocomplete="off">
+                        <button class="btn btn-secondary" id="token-choose" data-i18n="tool.token.choose">Choisir un jeton…</button>
+                    </div>
+                    <dl class="facts" id="token-result" hidden></dl>
+                </div>
             </section>
 
             <!-- ============================ Destinataires ============================ -->
