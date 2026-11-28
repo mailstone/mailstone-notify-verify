@@ -4,11 +4,12 @@ import (
 	"encoding/csv"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
 	"github.com/mailstone/mailstone-notify-verify/internal/msgv"
 )
@@ -37,38 +38,56 @@ type Message struct {
 // OK reports whether the message matches its row.
 func (m *Message) OK() bool { return len(m.Problems) == 0 }
 
-// FindMessages returns the folder holding messages/: the one given (the
-// unzipped messages archive), else the bundle itself when the archive was
-// unzipped into it, else "".
-func (b *Bundle) FindMessages(dir string) string {
-	for _, d := range []string{dir, b.Dir} {
-		if d == "" {
-			continue
+// FindMessages returns where messages/ is: the folder given (the unzipped
+// messages archive), else the deliverable itself when it holds the
+// messages, else nil.
+func (b *Bundle) FindMessages(dir string) fs.FS {
+	if dir != "" {
+		if f := os.DirFS(dir); fsx.Exists(f, MessagesDir) {
+			return f
 		}
-		if info, err := os.Stat(filepath.Join(d, MessagesDir)); err == nil && info.IsDir() {
-			return d
-		}
+		return nil
 	}
-	return ""
+	if fsx.Exists(b.FS, MessagesDir) {
+		return b.FS
+	}
+	return nil
+}
+
+// Piece returns the bytes of an attachment of the messages archive, by its
+// hash, as stored (not checked here: Pieces.Encoded does when a message is
+// rebuilt).
+func (b *Bundle) Piece(sha string) ([]byte, error) {
+	if b.Messages == nil {
+		return nil, ErrNoMessage
+	}
+	return fsx.ReadFile(b.Messages, PiecesDir+"/"+sha)
 }
 
 // Message rebuilds the message of row from the messages archive and checks
 // what binds it to the row: message_hash over the exact bytes, then the
 // recipient, the identifiers and attachments_hash as the message states them.
 func (b *Bundle) Message(row Row) (*Message, error) {
+	if b.Messages == nil {
+		return nil, ErrNoMessage
+	}
 	if b.pieces == nil {
-		b.pieces = &msgv.Pieces{Dir: filepath.Join(b.MessagesRoot, PiecesDir), Budget: 256 << 20}
+		sub, err := fs.Sub(b.Messages, PiecesDir)
+		if err != nil {
+			return nil, err
+		}
+		b.pieces = &msgv.Pieces{FS: sub, Budget: 256 << 20}
 	}
 	var stored []byte
 	m := &Message{}
 	for _, ext := range []string{exactExt, detachedExt} {
-		rel := filepath.Join(MessagesDir, row["ms_id"]+ext)
-		data, err := os.ReadFile(filepath.Join(b.MessagesRoot, rel))
+		rel := MessagesDir + "/" + row["ms_id"] + ext
+		data, err := fsx.ReadFile(b.Messages, rel)
 		if err == nil {
-			stored, m.Source = data, filepath.ToSlash(rel)
+			stored, m.Source = data, rel
 			break
 		}
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 	}
@@ -102,19 +121,21 @@ func (b *Bundle) Message(row Row) (*Message, error) {
 // checkReceived compares the files of recu/ and pieces.csv with what the
 // opening leaf sealed before the first message left.
 func (b *Bundle) checkReceived(rep *Report) {
-	dir := filepath.Join(b.MessagesRoot, ReceivedDir)
-	if _, err := os.Stat(filepath.Join(dir, "input.csv")); err != nil {
+	if !fsx.Exists(b.Messages, ReceivedDir+"/input.csv") {
 		return
 	}
 	rep.ReceivedChecked = true
 	before := len(rep.Problems)
 	for file, key := range map[string]string{"input.csv": "input_sha256", "template.html": "html_sha256", "template.txt": "text_sha256"} {
-		data, err := os.ReadFile(filepath.Join(dir, file))
-		if err != nil && !(os.IsNotExist(err) && file == "template.txt") { // no text template: the leaf carries the hash of nothing
-			rep.problem("%s/%s: %v", ReceivedDir, file, err)
-			continue
+		got, _, err := fsx.HashFile(b.Messages, ReceivedDir+"/"+file)
+		if err != nil {
+			if !(errors.Is(err, fs.ErrNotExist) && file == "template.txt") { // no text template: the leaf carries the hash of nothing
+				rep.problem("%s/%s: %v", ReceivedDir, file, err)
+				continue
+			}
+			got = leafv.SHA256Hex(nil)
 		}
-		if leafv.SHA256Hex(data) != b.Opening.Facts[key] {
+		if got != b.Opening.Facts[key] {
 			rep.problem("%s/%s is not the file the opening leaf sealed (%s)", ReceivedDir, file, key)
 		}
 	}
@@ -129,7 +150,7 @@ func (b *Bundle) checkReceived(rep *Report) {
 // piecesManifest recomputes the attachments manifest of the opening leaf
 // from pieces.csv: one "sha256<TAB>name<LF>" per attachment, sorted by hash.
 func (b *Bundle) piecesManifest() (string, error) {
-	f, err := os.Open(filepath.Join(b.MessagesRoot, "pieces.csv"))
+	f, err := b.Messages.Open("pieces.csv")
 	if err != nil {
 		return "", err
 	}

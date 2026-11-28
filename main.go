@@ -60,6 +60,7 @@ func main() {
 		},
 		BackgroundColour: &options.RGBA{R: 243, G: 244, B: 246, A: 255},
 		OnStartup:        app.startup,
+		OnShutdown:       app.shutdown,
 		// The dropped paths are read through the web view itself; the page
 		// cancels the default drop (opening the file in the view) with
 		// runtime.OnFileDrop, and Go receives the paths in startup.

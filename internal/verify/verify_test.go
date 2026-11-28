@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 )
 
 // proofFiles is the smallest folder bundle.Load accepts.
@@ -55,8 +57,8 @@ func TestOpenProofFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Kind != Proof || w.Bundle == nil || w.Extracted {
-		t.Fatalf("kind %q, bundle %v, extracted %v", w.Kind, w.Bundle != nil, w.Extracted)
+	if w.Kind != Proof || w.Bundle == nil || w.Archive {
+		t.Fatalf("kind %q, bundle %v, archive %v", w.Kind, w.Bundle != nil, w.Archive)
 	}
 	if w.Horizon != "https://horizon-testnet.stellar.org" {
 		t.Fatalf("horizon %q", w.Horizon)
@@ -71,27 +73,39 @@ func TestOpenProofFolder(t *testing.T) {
 	}
 }
 
-func TestOpenZipExtractsNextToTheArchiveOrInWorkDir(t *testing.T) {
+func TestOpenZipReadsTheArchiveInPlace(t *testing.T) {
 	root := t.TempDir()
 	z := filepath.Join(root, "abcd-preuve.zip")
 	makeZip(t, z, proofFiles)
-	var events int
-	w, err := Open(context.Background(), z, OpenOptions{Progress: func(Event) { events++ }})
+	w, err := Open(context.Background(), z, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !w.Extracted || w.Dir != filepath.Join(root, "abcd-preuve") || w.Kind != Proof || events == 0 {
-		t.Fatalf("dir %q extracted %v kind %q events %d", w.Dir, w.Extracted, w.Kind, events)
+	defer w.Close()
+	if !w.Archive || w.Dir != z || w.Kind != Proof || len(w.ArchiveSHA256) != 64 || w.Bundle == nil {
+		t.Fatalf("dir %q archive %v kind %q sha %q", w.Dir, w.Archive, w.Kind, w.ArchiveSHA256)
 	}
-	// A second open finds the folder already there and refuses to overwrite it.
-	if _, err := Open(context.Background(), z, OpenOptions{}); err == nil || !strings.Contains(err.Error(), "existe déjà") {
-		t.Fatalf("expected refusal, got %v", err)
+	// Nothing is written next to the archive.
+	if entries, _ := os.ReadDir(root); len(entries) != 1 {
+		t.Fatalf("something was written next to the archive: %v", entries)
 	}
-	work := t.TempDir()
-	w, err = Open(context.Background(), z, OpenOptions{WorkDir: work})
-	if err != nil || w.Dir != filepath.Join(work, "abcd-preuve") {
-		t.Fatalf("workdir: %v %q", err, w.Dir)
+	if s := w.Summary(); !s.Archive || s.ArchiveSHA256 != w.ArchiveSHA256 || s.Campaign != "0123456789abcdef" {
+		t.Fatalf("summary %+v", s)
 	}
+	hits, n, err := w.FindLines("a@example", 10)
+	if err != nil || n != 1 || hits[0].MsID != "L1" {
+		t.Fatalf("hits %+v n=%d err=%v", hits, n, err)
+	}
+	files, err := w.Files()
+	if err != nil || len(files) != 3 {
+		t.Fatalf("files %+v %v", files, err)
+	}
+	// Opening the same archive again collides with nothing on disk.
+	w2, err := Open(context.Background(), z, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2.Close()
 }
 
 func TestOpenZipWithASingleTopFolder(t *testing.T) {
@@ -103,31 +117,53 @@ func TestOpenZipWithASingleTopFolder(t *testing.T) {
 	}
 	makeZip(t, z, entries)
 	w, err := Open(context.Background(), z, OpenOptions{})
-	if err != nil || w.Kind != Proof || filepath.Base(w.Dir) != "abcd-preuve" {
+	if err != nil || w.Kind != Proof || !w.Archive || w.Bundle == nil {
+		t.Fatalf("%v %+v", err, w)
+	}
+	w.Close()
+	// The same layout as a folder: the folder verified is the inner one.
+	dir := t.TempDir()
+	inner := map[string]string{}
+	for k, v := range proofFiles {
+		inner["abcd-preuve/"+k] = v
+	}
+	writeFiles(t, dir, inner)
+	w, err = Open(context.Background(), dir, OpenOptions{})
+	if err != nil || w.Kind != Proof || w.Dir != filepath.Join(dir, "abcd-preuve") {
 		t.Fatalf("%v %+v", err, w)
 	}
 }
 
-func TestOpenRefusesAnEntryOutsideTheFolder(t *testing.T) {
+func TestOpenWritesNothingForAnEntryOutsideTheRoot(t *testing.T) {
 	root := t.TempDir()
 	z := filepath.Join(root, "evil.zip")
-	makeZip(t, z, map[string]string{"../evil.txt": "x", "trees.csv": proofFiles["trees.csv"]})
-	_, err := Open(context.Background(), z, OpenOptions{})
-	if err == nil || !strings.Contains(err.Error(), "sortirait du dossier") {
-		t.Fatalf("expected refusal, got %v", err)
+	entries := map[string]string{"../evil.txt": "x"}
+	for k, v := range proofFiles {
+		entries[k] = v
 	}
+	makeZip(t, z, entries)
+	w, err := Open(context.Background(), z, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
 	if _, statErr := os.Stat(filepath.Join(root, "evil.txt")); statErr == nil {
-		t.Fatal("the entry was written outside the folder")
+		t.Fatal("the entry was written outside the archive")
+	}
+	if left, _ := os.ReadDir(root); len(left) != 1 {
+		t.Fatalf("something was written next to the archive: %v", left)
 	}
 }
 
-func TestOpenRefusesAnArchiveAboveTheCap(t *testing.T) {
-	root := t.TempDir()
-	z := filepath.Join(root, "big.zip")
-	makeZip(t, z, map[string]string{"trees.csv": strings.Repeat("x", 4096)})
-	_, err := Open(context.Background(), z, OpenOptions{MaxBytes: 1024})
+func TestOpenRefusesAFileAboveTheCap(t *testing.T) {
+	saved := fsx.MaxBytes
+	fsx.MaxBytes = 64
+	defer func() { fsx.MaxBytes = saved }()
+	dir := t.TempDir()
+	writeFiles(t, dir, proofFiles) // opening.json is longer than 64 bytes
+	_, err := Open(context.Background(), dir, OpenOptions{})
 	if err == nil || !strings.Contains(err.Error(), "plafond") {
-		t.Fatalf("expected refusal, got %v", err)
+		t.Fatalf("expected the cap, got %v", err)
 	}
 }
 

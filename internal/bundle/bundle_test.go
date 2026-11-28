@@ -12,7 +12,7 @@ func TestFileHashes(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "preuve.csv"), []byte("abc"), 0o644)
 	os.WriteFile(filepath.Join(dir, "tsa", "open-1.tsr"), []byte("tok"), 0o644)
 	os.WriteFile(filepath.Join(dir, "msn-verify-x.pdf"), []byte("own output, skipped"), 0o644)
-	b := &Bundle{Dir: dir}
+	b := &Bundle{FS: os.DirFS(dir), Dir: dir}
 	files, err := b.FileHashes()
 	if err != nil {
 		t.Fatal(err)

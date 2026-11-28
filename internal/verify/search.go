@@ -2,12 +2,11 @@ package verify
 
 import (
 	"bufio"
-	"encoding/csv"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 )
 
 // Hit is a line matching a search.
@@ -31,26 +30,18 @@ func (w *Workspace) FindLines(query string, limit int) ([]Hit, int, error) {
 	if q == "" {
 		return nil, 0, errors.New("empty search")
 	}
-	path := filepath.Join(w.Dir, "resultat.csv")
+	name := "resultat.csv"
 	statusKey, recipientKey := "ms_statut", ""
-	if !exists(path) {
-		path = filepath.Join(w.Dir, "preuve.csv")
+	if !fsx.Exists(w.FS, name) {
+		name = "preuve.csv"
 		statusKey, recipientKey = "delivery_status", "recipient_email"
 	}
-	f, err := os.Open(path)
+	c, err := openCSV(w.FS, name)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer f.Close()
-	br := bufio.NewReader(f)
-	r := csv.NewReader(br)
-	r.Comma = delimiter(br)
-	r.FieldsPerRecord = -1
-	r.LazyQuotes = true
-	head, err := r.Read()
-	if err != nil {
-		return nil, 0, err
-	}
+	defer c.close()
+	head, r := c.head, c.r
 	if recipientKey == "" {
 		for _, h := range head {
 			if l := strings.ToLower(h); strings.Contains(l, "mail") || strings.Contains(l, "courriel") {

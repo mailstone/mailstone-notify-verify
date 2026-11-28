@@ -1,11 +1,13 @@
 // Package verify is the engine shared by the msn-verify command and the
 // desktop application. It opens a deliverable (a folder, or the zip archive
-// itself: the proof archive or the summary), verifies it, verifies one line,
-// and prepares the documents the tool leaves behind. Nothing here prints or
-// decides where files go: the callers do.
+// itself: the proof archive or the summary, read in place without
+// extraction), verifies it, verifies one line, and prepares the documents
+// the tool leaves behind. Nothing here prints or decides where files go:
+// the callers do.
 package verify
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
@@ -47,7 +50,7 @@ const (
 
 // Event reports progress.
 type Event struct {
-	Step    string // extract, verify
+	Step    string // verify
 	Done    int
 	Total   int
 	Message string
@@ -71,61 +74,73 @@ type Options struct {
 
 // OpenOptions of Open.
 type OpenOptions struct {
-	// WorkDir receives the extraction of a zip archive: a folder named after
-	// the archive is created in it. Empty: next to the archive.
-	WorkDir string
 	// Messages is the folder of the unzipped messages archive; "" looks in
 	// the deliverable itself.
 	Messages string
-	// MaxBytes caps the size announced by a zip archive (0: DefaultMaxBytes).
-	MaxBytes int64
-	Progress Progress
 }
-
-// DefaultMaxBytes is the extraction cap when OpenOptions.MaxBytes is 0.
-const DefaultMaxBytes = 200 << 30
 
 // Workspace is an opened deliverable.
 type Workspace struct {
-	Path      string // what was given
-	Dir       string // the folder verified
-	Kind      Kind
-	Extracted bool           // Dir was created by Open from a zip archive
-	Bundle    *bundle.Bundle // the proof bundle (nil for a synthesis)
-	Horizon   string         // Horizon server chosen from trees.csv
+	Path string // what was given
+	Dir  string // the folder verified, or the archive read in place
+	Kind Kind
+	// Archive is true when the deliverable is a zip archive, read in place
+	// without extraction; ArchiveSHA256 is then the fingerprint of the file.
+	Archive       bool
+	ArchiveSHA256 string
+	FS            fs.FS          // the files of the deliverable
+	Bundle        *bundle.Bundle // the proof bundle (nil for a synthesis)
+	Horizon       string         // Horizon server chosen from trees.csv
+	closer        io.Closer
 }
 
 // ErrNotProof: the operation needs the proof archive.
 var ErrNotProof = errors.New("ce dossier est la synthèse de la campagne : la preuve se vérifie sur l'autre archive, <campagne>-preuve.zip")
 
-// Open reads a deliverable: a folder, or a zip archive extracted first.
+// Open reads a deliverable: a folder, or a zip archive read in place. The
+// workspace holds the archive open until Close.
 func Open(ctx context.Context, path string, opts OpenOptions) (*Workspace, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
 	w := &Workspace{Path: path, Dir: path}
-	if !info.IsDir() {
+	var fsys fs.FS
+	if info.IsDir() {
+		fsys = os.DirFS(path)
+	} else {
 		if !isZip(path) {
 			return nil, fmt.Errorf("%s n'est ni un dossier ni une archive zip : donnez l'archive de preuve (<campagne>-preuve.zip), la synthèse (<campagne>-synthese.zip) ou le dossier obtenu en la décompressant", path)
 		}
-		dir, err := extractZip(ctx, path, opts)
+		zr, err := zip.OpenReader(path)
 		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		w.closer, fsys, w.Archive = zr, zr, true
+		if w.ArchiveSHA256, err = hashPath(path); err != nil {
+			w.Close()
 			return nil, err
 		}
-		w.Dir, w.Extracted = dir, true
 	}
-	if w.Dir, w.Kind, err = kindOf(w.Dir); err != nil {
-		return nil, err
+	fsys, sub, kind, err := kindOf(fsys)
+	if err != nil {
+		w.Close()
+		return nil, fmt.Errorf("%s %w", path, err)
+	}
+	w.FS, w.Kind = fsys, kind
+	if sub != "" && !w.Archive {
+		w.Dir = filepath.Join(path, filepath.FromSlash(sub))
 	}
 	if w.Kind != Proof {
 		return w, nil
 	}
-	b, err := bundle.Load(w.Dir)
+	b, err := bundle.Load(fsys, w.Dir)
 	if err != nil {
+		w.Close()
 		return nil, err
 	}
-	if b.MessagesRoot = b.FindMessages(opts.Messages); opts.Messages != "" && b.MessagesRoot != opts.Messages {
+	if b.Messages = b.FindMessages(opts.Messages); opts.Messages != "" && b.Messages == nil {
+		w.Close()
 		return nil, fmt.Errorf("%s holds no messages/ folder", opts.Messages)
 	}
 	for _, t := range b.RecordTrees() {
@@ -136,31 +151,41 @@ func Open(ctx context.Context, path string, opts OpenOptions) (*Workspace, error
 	return w, nil
 }
 
-// kindOf tells which deliverable a folder holds. An archive unzipped into a
-// single folder is looked into once.
-func kindOf(dir string) (string, Kind, error) {
+// Close releases the archive when the deliverable was read from one.
+func (w *Workspace) Close() error {
+	if w.closer == nil {
+		return nil
+	}
+	err := w.closer.Close()
+	w.closer = nil
+	return err
+}
+
+// kindOf tells which deliverable fsys holds, and returns the file system to
+// read it from: an archive zipped with a single top folder is looked into
+// once, and that folder's name is returned.
+func kindOf(fsys fs.FS) (fs.FS, string, Kind, error) {
+	sub := ""
 	for pass := 0; pass < 2; pass++ {
-		if exists(filepath.Join(dir, "trees.csv")) {
-			return dir, Proof, nil
+		if fsx.Exists(fsys, "trees.csv") {
+			return fsys, sub, Proof, nil
 		}
-		if exists(filepath.Join(dir, "rapport.pdf")) || exists(filepath.Join(dir, "LISEZ-MOI.pdf")) || exists(filepath.Join(dir, "resultat.csv")) {
-			return dir, Synthesis, nil
+		if fsx.Exists(fsys, "rapport.pdf") || fsx.Exists(fsys, "LISEZ-MOI.pdf") || fsx.Exists(fsys, "resultat.csv") {
+			return fsys, sub, Synthesis, nil
 		}
-		entries, err := os.ReadDir(dir)
+		entries, err := fs.ReadDir(fsys, ".")
 		if err != nil {
-			return "", "", err
+			return nil, "", "", err
 		}
 		if len(entries) != 1 || !entries[0].IsDir() {
 			break
 		}
-		dir = filepath.Join(dir, entries[0].Name())
+		sub = entries[0].Name()
+		if fsys, err = fs.Sub(fsys, sub); err != nil {
+			return nil, "", "", err
+		}
 	}
-	return "", "", fmt.Errorf("%s ne contient ni trees.csv (archive de preuve) ni rapport.pdf (synthèse)", dir)
-}
-
-func exists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	return nil, "", "", errors.New("ne contient ni trees.csv (archive de preuve) ni rapport.pdf (synthèse)")
 }
 
 // AddAnchorsFile trusts the timestamping authorities of a PEM file, in
@@ -183,7 +208,8 @@ func AddAnchorsFile(path string) error {
 type Summary struct {
 	Kind             Kind
 	Dir              string
-	Extracted        bool
+	Archive          bool // read in place from the zip archive
+	ArchiveSHA256    string
 	Campaign         string
 	Opening, Closing *bundle.Record
 	Trees            int // every anchored tree, the opening and closing records included (what the verification counts)
@@ -195,12 +221,12 @@ type Summary struct {
 
 // Summary describes the deliverable without verifying anything.
 func (w *Workspace) Summary() Summary {
-	s := Summary{Kind: w.Kind, Dir: w.Dir, Extracted: w.Extracted, TreesByStage: map[string]int{}}
+	s := Summary{Kind: w.Kind, Dir: w.Dir, Archive: w.Archive, ArchiveSHA256: w.ArchiveSHA256, TreesByStage: map[string]int{}}
 	b := w.Bundle
 	if b == nil {
 		return s
 	}
-	s.Campaign, s.Opening, s.Closing, s.MessagesProvided, s.Horizon = b.CampaignID(), b.Opening, b.Closing, b.MessagesRoot != "", w.Horizon
+	s.Campaign, s.Opening, s.Closing, s.MessagesProvided, s.Horizon = b.CampaignID(), b.Opening, b.Closing, b.Messages != nil, w.Horizon
 	for _, t := range b.Trees {
 		if s.Network == "" && t.StellarNet != "" {
 			s.Network = t.StellarNet
@@ -219,25 +245,18 @@ func (w *Workspace) Files() ([]bundle.FileHash, error) {
 		return w.Bundle.FileHashes()
 	}
 	var out []bundle.FileHash
-	err := filepath.WalkDir(w.Dir, func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(w.FS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() || !d.Type().IsRegular() || strings.HasPrefix(d.Name(), "msn-verify-") {
 			return nil
 		}
-		f, err := os.Open(path)
+		sha, n, err := fsx.HashFile(w.FS, p)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		h := sha256.New()
-		n, err := io.Copy(h, f)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(w.Dir, path)
-		out = append(out, bundle.FileHash{Name: filepath.ToSlash(rel), Size: n, SHA256: hex.EncodeToString(h.Sum(nil))})
+		out = append(out, bundle.FileHash{Name: p, Size: n, SHA256: sha})
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -264,6 +283,20 @@ func horizonFor(b *bundle.Bundle) string {
 	return "https://horizon.stellar.org"
 }
 
+// hashPath streams a file on disk through SHA-256.
+func hashPath(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 var (
 	exeOnce sync.Once
 	exeSHA  string
@@ -280,31 +313,23 @@ func executableSHA256() string {
 		if r, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = r
 		}
-		f, err := os.Open(exe)
-		if err != nil {
-			return
-		}
-		defer f.Close()
-		h := sha256.New()
-		if _, err := io.Copy(h, f); err == nil {
-			exeSHA = hex.EncodeToString(h.Sum(nil))
-		}
+		exeSHA, _ = hashPath(exe)
 	})
 	return exeSHA
 }
 
 // execution gathers the facts of a run for the documents.
-func execution(dir string, started, finished time.Time, opts Options, horizon string) pdfv.Execution {
+func execution(w *Workspace, started, finished time.Time, opts Options, horizon string) pdfv.Execution {
 	host, _ := os.Hostname()
 	name := "?"
 	if u, err := user.Current(); err == nil {
 		name = u.Username
 	}
-	abs, err := filepath.Abs(dir)
+	abs, err := filepath.Abs(w.Dir)
 	if err != nil {
-		abs = dir
+		abs = w.Dir
 	}
-	return pdfv.Execution{Tool: Tool, Version: Version, Host: host, User: name, Dir: abs, Exe: executableSHA256(),
+	return pdfv.Execution{Tool: Tool, Version: Version, Host: host, User: name, Dir: abs, Archive: w.ArchiveSHA256, Exe: executableSHA256(),
 		Command: opts.Command, Started: started, Finished: finished, Stellar: opts.Stellar, Horizon: horizon}
 }
 

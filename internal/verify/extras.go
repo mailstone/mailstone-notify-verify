@@ -9,17 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"mime/quotedprintable"
 	"net/mail"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
 	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
 )
@@ -55,28 +55,27 @@ var deliveredLabels = map[string]bool{"Acheminé": true, "delivered": true}
 
 // resultFile returns the file the statuses are read from, its status and
 // recipient columns.
-func (w *Workspace) resultFile() (path, statusKey, recipientKey string, err error) {
-	path = filepath.Join(w.Dir, "resultat.csv")
-	statusKey = "ms_statut"
-	if !exists(path) {
-		path = filepath.Join(w.Dir, "preuve.csv")
-		statusKey, recipientKey = "delivery_status", "recipient_email"
+func (w *Workspace) resultFile() (name, statusKey, recipientKey string, err error) {
+	name, statusKey = "resultat.csv", "ms_statut"
+	if !fsx.Exists(w.FS, name) {
+		name, statusKey, recipientKey = "preuve.csv", "delivery_status", "recipient_email"
 	}
-	if !exists(path) {
+	if !fsx.Exists(w.FS, name) {
 		return "", "", "", errors.New("ni resultat.csv ni preuve.csv")
 	}
-	return path, statusKey, recipientKey, nil
+	return name, statusKey, recipientKey, nil
 }
 
 type csvFile struct {
-	f    *os.File
+	f    fs.File
 	r    *csv.Reader
 	head []string
 	sep  rune
 }
 
-func openCSV(path string) (*csvFile, error) {
-	f, err := os.Open(path)
+// openCSV opens a CSV file of the deliverable, whatever its separator.
+func openCSV(fsys fs.FS, name string) (*csvFile, error) {
+	f, err := fsys.Open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -118,18 +117,18 @@ func mailColumn(h string) bool {
 
 // Stats reads the statuses of the campaign.
 func (w *Workspace) Stats() (*Stats, error) {
-	path, statusKey, recipientKey, err := w.resultFile()
+	name, statusKey, recipientKey, err := w.resultFile()
 	if err != nil {
 		return nil, err
 	}
-	c, err := openCSV(path)
+	c, err := openCSV(w.FS, name)
 	if err != nil {
 		return nil, err
 	}
 	defer c.close()
 	si := c.column(statusKey, nil)
 	ri := c.column(recipientKey, mailColumn)
-	st := &Stats{File: filepath.Base(path)}
+	st := &Stats{File: name}
 	byStatus := map[string]int{}
 	byDomain := map[string]*DomainCount{}
 	for {
@@ -194,18 +193,18 @@ func (w *Workspace) Stats() (*Stats, error) {
 // of the result file (same columns, same separator): the list of the
 // recipients to reach another way. It returns the number of lines written.
 func (w *Workspace) WriteNotDelivered(out string) (int, error) {
-	path, statusKey, _, err := w.resultFile()
+	name, statusKey, _, err := w.resultFile()
 	if err != nil {
 		return 0, err
 	}
-	c, err := openCSV(path)
+	c, err := openCSV(w.FS, name)
 	if err != nil {
 		return 0, err
 	}
 	defer c.close()
 	si := c.column(statusKey, nil)
 	if si < 0 {
-		return 0, fmt.Errorf("%s: colonne %s absente", filepath.Base(path), statusKey)
+		return 0, fmt.Errorf("%s: colonne %s absente", name, statusKey)
 	}
 	f, err := os.Create(out)
 	if err != nil {
@@ -263,7 +262,7 @@ func (w *Workspace) MessagePreview(ctx context.Context, msID string) (*Preview, 
 		return nil, ErrNotProof
 	}
 	b := w.Bundle
-	if b.MessagesRoot == "" {
+	if b.Messages == nil {
 		return nil, errors.New("E_NO_MESSAGE")
 	}
 	var row bundle.Row
@@ -364,7 +363,7 @@ func (w *Workspace) PieceData(ctx context.Context, msID, sha string) (name strin
 		if pc.SHA256 != sha {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(w.Bundle.MessagesRoot, bundle.PiecesDir, sha))
+		data, err := w.Bundle.Piece(sha)
 		if err != nil {
 			return "", nil, err
 		}
@@ -375,5 +374,3 @@ func (w *Workspace) PieceData(ctx context.Context, msID, sha string) (name strin
 	}
 	return "", nil, fmt.Errorf("pièce %s : absente du message", sha[:12])
 }
-
-var _ = time.Now

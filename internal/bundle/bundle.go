@@ -1,24 +1,22 @@
-// Package bundle reads a MailStone Notify deliverable directory and
-// verifies it: every leaf recomputed from its row, every tree rebuilt and
-// chained, every token opened and matched to its root, the opening and
-// closing records, and optionally the Stellar transactions.
+// Package bundle reads a MailStone Notify deliverable (a folder, or the zip
+// archive itself read in place) and verifies it: every leaf recomputed from
+// its row, every tree rebuilt and chained, every token opened and matched
+// to its root, the opening and closing records, and optionally the Stellar
+// transactions.
 package bundle
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
 	"github.com/mailstone/mailstone-notify-verify/internal/merklev"
 	"github.com/mailstone/mailstone-notify-verify/internal/msgv"
@@ -63,16 +61,20 @@ type Record struct {
 // Row is one line of preuve.csv.
 type Row map[string]string
 
-// Bundle is a loaded deliverable directory.
+// Bundle is a loaded deliverable.
 type Bundle struct {
+	// FS holds the files of the deliverable: a folder, or the zip archive
+	// read in place. Dir is where it is, as the operator gave it.
+	FS      fs.FS
 	Dir     string
 	Trees   map[string]*Tree
 	Opening *Record
 	Closing *Record
-	// MessagesRoot is the folder holding messages/, pieces/ and recu/ (the
-	// unzipped messages archive); empty when the messages are not at hand,
-	// in which case message_hash is taken as the proof file states it.
-	MessagesRoot string
+	// Messages holds messages/, pieces/ and recu/ (the messages archive):
+	// the deliverable itself when they are in it, another folder when the
+	// operator names one, nil when the messages are not at hand, in which
+	// case message_hash is taken as the proof file states it.
+	Messages fs.FS
 	// leaves per tree name: index → hash (collected from the proof file)
 	leaves map[string]map[int]string
 	pieces *msgv.Pieces
@@ -149,10 +151,11 @@ func (r *Report) OK() bool {
 	return r.LinesKO == 0 && r.TreesKO == 0 && r.TokensKO == 0 && r.MessagesKO == 0 && r.MessagesAbsent == 0 && len(r.Problems) == 0
 }
 
-// Load reads trees.csv, opening.json and closing.json.
-func Load(dir string) (*Bundle, error) {
-	b := &Bundle{Dir: dir, Trees: map[string]*Tree{}, leaves: map[string]map[int]string{}}
-	f, err := os.Open(filepath.Join(dir, "trees.csv"))
+// Load reads trees.csv, opening.json and closing.json from fsys; dir names
+// the deliverable for the documents.
+func Load(fsys fs.FS, dir string) (*Bundle, error) {
+	b := &Bundle{FS: fsys, Dir: dir, Trees: map[string]*Tree{}, leaves: map[string]map[int]string{}}
+	f, err := fsys.Open("trees.csv")
 	if err != nil {
 		return nil, err
 	}
@@ -186,32 +189,36 @@ func Load(dir string) (*Bundle, error) {
 		t.StellarLedger, _ = strconv.ParseInt(m["stellar_ledger"], 10, 64)
 		b.Trees[t.Name] = t
 	}
-	if b.Opening, err = loadRecord(filepath.Join(dir, "opening.json")); err != nil {
+	if b.Opening, err = loadRecord(fsys, "opening.json"); err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(filepath.Join(dir, "closing.json")); err == nil {
-		if b.Closing, err = loadRecord(filepath.Join(dir, "closing.json")); err != nil {
+	if fsx.Exists(fsys, "closing.json") {
+		if b.Closing, err = loadRecord(fsys, "closing.json"); err != nil {
 			return nil, err
 		}
 	}
 	return b, nil
 }
 
-func loadRecord(path string) (*Record, error) {
-	data, err := os.ReadFile(path)
+func loadRecord(fsys fs.FS, name string) (*Record, error) {
+	data, err := fsx.ReadFile(fsys, name)
 	if err != nil {
 		return nil, err
 	}
 	var r Record
 	if err := json.Unmarshal(data, &r); err != nil {
-		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	return &r, nil
 }
 
+// ReadFile reads a file of the deliverable whole (a token, the report), by
+// the name the bundle states, under fsx.MaxBytes.
+func (b *Bundle) ReadFile(name string) ([]byte, error) { return fsx.ReadFile(b.FS, name) }
+
 // ForEachRow streams preuve.csv.
 func (b *Bundle) ForEachRow(fn func(Row) error) error {
-	f, err := os.Open(filepath.Join(b.Dir, "preuve.csv"))
+	f, err := b.FS.Open("preuve.csv")
 	if err != nil {
 		return err
 	}
@@ -293,7 +300,7 @@ func correctionFacts(row Row) Row {
 
 func (b *Bundle) place(tree, index, hash string, probs *[]string) {
 	if tree == "" {
-		*probs = append(*probs, "leaf "+hash[:12]+" is not in any tree")
+		*probs = append(*probs, "leaf "+short(hash)+" is not in any tree")
 		return
 	}
 	i, err := strconv.Atoi(index)
@@ -332,7 +339,7 @@ func (b *Bundle) LeavesOf(t *Tree) ([]string, error) {
 	if prev.Root != t.PrevRoot {
 		return nil, fmt.Errorf("%s: prev_root does not match the root of %s", t.Name, prev.Name)
 	}
-	tok, err := os.ReadFile(filepath.Join(b.Dir, prev.TSAFile))
+	tok, err := b.ReadFile(prev.TSAFile)
 	if err != nil {
 		return nil, fmt.Errorf("%s: token of previous tree: %w", t.Name, err)
 	}
@@ -356,7 +363,7 @@ func (b *Bundle) LeavesOf(t *Tree) ([]string, error) {
 
 // Verify runs every check and returns the report.
 func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, progress func(string)) (*Report, error) {
-	rep := &Report{MessagesChecked: b.MessagesRoot != ""}
+	rep := &Report{MessagesChecked: b.Messages != nil}
 	facts := map[string]provenFact{}
 	err := b.ForEachRow(func(row Row) error {
 		rep.Lines++
@@ -444,10 +451,10 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 		rep.ClosingOK = len(rep.Problems) == before
 	}
 	b.checkResult(rep, facts)
-	if _, err := os.Stat(filepath.Join(b.Dir, "rapport.pdf")); err == nil {
+	if fsx.Exists(b.FS, "rapport.pdf") {
 		b.checkSeal(rep)
 	}
-	if b.MessagesRoot != "" {
+	if b.Messages != nil {
 		b.checkReceived(rep)
 	}
 	return rep, nil
@@ -460,7 +467,7 @@ func (b *Bundle) checkToken(ctx context.Context, t *Tree, tr *TreeResult, rep *R
 		return
 	}
 	rep.Tokens++
-	tok, err := os.ReadFile(filepath.Join(b.Dir, t.TSAFile))
+	tok, err := b.ReadFile(t.TSAFile)
 	if err != nil {
 		rep.TokensKO++
 		rep.problem("%s: %v", t.Name, err)
@@ -521,7 +528,7 @@ func (b *Bundle) checkToken(ctx context.Context, t *Tree, tr *TreeResult, rep *R
 // the proof of the bundle does not depend on it. A seal that is present but
 // broken, or that names a file whose hash differs, is a problem.
 func (b *Bundle) checkSeal(rep *Report) {
-	data, err := os.ReadFile(filepath.Join(b.Dir, "rapport.pdf"))
+	data, err := b.ReadFile("rapport.pdf")
 	if err != nil {
 		rep.problem("rapport.pdf: %v", err)
 		return
@@ -551,13 +558,13 @@ func (b *Bundle) checkSeal(rep *Report) {
 	}
 	for name, want := range res.Files {
 		rep.SealFiles++
-		fd, err := os.ReadFile(filepath.Join(b.Dir, filepath.FromSlash(name)))
+		got, _, err := fsx.HashFile(b.FS, name)
 		if err != nil {
 			rep.problem("rapport.pdf names %s, which is missing from the bundle", name)
 			ok = false
 			continue
 		}
-		if leafv.SHA256Hex(fd) != want {
+		if got != want {
 			rep.problem("rapport.pdf names %s with another hash: the file has changed since the report was sealed", name)
 			ok = false
 		}
@@ -567,12 +574,12 @@ func (b *Bundle) checkSeal(rep *Report) {
 
 func (b *Bundle) checkClosing(rep *Report) {
 	for file, key := range map[string]string{"resultat.csv": "result_sha256", "preuve.csv": "proof_sha256", "trees.csv": "trees_sha256", "rapport.pdf": "report_sha256"} {
-		data, err := os.ReadFile(filepath.Join(b.Dir, file))
+		got, _, err := fsx.HashFile(b.FS, file)
 		if err != nil {
 			rep.problem("closing: %s: %v", file, err)
 			continue
 		}
-		if leafv.SHA256Hex(data) != b.Closing.Facts[key] {
+		if got != b.Closing.Facts[key] {
 			rep.problem("closing: %s has changed since the closing leaf was anchored", file)
 		}
 	}
@@ -595,34 +602,30 @@ func (b *Bundle) CampaignID() string {
 	return ""
 }
 
-// FileHashes returns every regular file of the bundle directory with its
+// FileHashes returns every regular file of the deliverable with its
 // SHA-256, sorted by path, skipping the documents msn-verify itself writes
 // and the messages and attachments of the messages archive: there may be
 // hundreds of thousands, and each is bound to its line by message_hash.
 func (b *Bundle) FileHashes() ([]FileHash, error) {
 	var out []FileHash
-	err := filepath.WalkDir(b.Dir, func(path string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(b.FS, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && filepath.Dir(path) == b.Dir && (d.Name() == MessagesDir || d.Name() == PiecesDir) {
-			return filepath.SkipDir
-		}
-		if d.IsDir() || !d.Type().IsRegular() || strings.HasPrefix(d.Name(), "msn-verify-") {
+		if d.IsDir() {
+			if p == MessagesDir || p == PiecesDir {
+				return fs.SkipDir
+			}
 			return nil
 		}
-		f, err := os.Open(path)
+		if !d.Type().IsRegular() || strings.HasPrefix(d.Name(), "msn-verify-") {
+			return nil
+		}
+		sha, n, err := fsx.HashFile(b.FS, p)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		h := sha256.New()
-		n, err := io.Copy(h, f)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(b.Dir, path)
-		out = append(out, FileHash{Name: filepath.ToSlash(rel), Size: n, SHA256: hex.EncodeToString(h.Sum(nil))})
+		out = append(out, FileHash{Name: p, Size: n, SHA256: sha})
 		return nil
 	})
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

@@ -20,8 +20,9 @@ Première version de recette de l'application de bureau, et reprise de la comman
   de chaque étape, clôture) ; les lignes **corrigées** par un événement postérieur sont comptées. Le procès-verbal les
   consigne, ainsi que l'**empreinte SHA-256 de l'exécutable** qui a vérifié, et dit que le certificat de cachet n'est pas
   vérifié jusqu'à une autorité. « À propos » liste ce que l'outil ne vérifie pas.
-- `msn-verify` accepte l'archive zip elle-même (`<dir|zip>`, option `--workdir`) et vérifie ce que la synthèse prouve
-  seule (cachet du rapport et fichiers nommés).
+- L'archive zip est acceptée telle quelle (`<dir|zip>`) et **lue en place, sans extraction** sur le disque, par la
+  commande comme par l'application ; l'empreinte SHA-256 de l'archive est consignée dans les documents. La commande
+  vérifie aussi ce que la synthèse prouve seule (cachet du rapport et fichiers nommés).
 - **Dossier technique du destinataire** (mode avancé) : pour chaque feuille de la ligne, ouverture comprise, le texte
   exact haché, l'empreinte recalculée, l'arbre, l'index, le chemin d'audit, la racine, la feuille de lien, le jeton
   RFC 3161 en base64 avec ses contrôles, la transaction Stellar ; JSON à copier ou enregistrer ; bloc « Copier pour

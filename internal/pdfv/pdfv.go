@@ -17,6 +17,7 @@ import (
 // Execution describes one run of the tool.
 type Execution struct {
 	Tool, Version, Host, User, Dir, Command string
+	Archive                                 string // SHA-256 of the zip archive, when the deliverable was read in place from one
 	Exe                                     string // SHA-256 of the executable that ran, to compare with the published sums
 	Started, Finished                       time.Time
 	Stellar                                 bool
@@ -381,7 +382,12 @@ func (d *doc) execution(e Execution) {
 		d.kv("exécutable (SHA-256)", e.Exe)
 	}
 	d.kv("machine · utilisateur", e.Host+" · "+e.User)
-	d.kv("dossier vérifié", e.Dir)
+	if e.Archive != "" {
+		d.kv("archive vérifiée", e.Dir)
+		d.kv("empreinte de l'archive (SHA-256)", e.Archive)
+	} else {
+		d.kv("dossier vérifié", e.Dir)
+	}
 	d.kv("commande", e.Command)
 	if e.Stellar {
 		d.kv("Stellar", "interrogé via "+e.Horizon)

@@ -64,7 +64,7 @@ func TestRebuildInspectAndAttachmentsHash(t *testing.T) {
 	for _, p := range pieces {
 		os.WriteFile(filepath.Join(dir, sha(p)), p, 0o644)
 	}
-	store := &Pieces{Dir: dir, Budget: 1 << 20}
+	store := &Pieces{FS: os.DirFS(dir), Budget: 1 << 20}
 	got, err := Rebuild(stored, store.Encoded)
 	if err != nil {
 		t.Fatal(err)
@@ -100,10 +100,10 @@ func TestRebuildRefusesAForeignPiece(t *testing.T) {
 	_, stored := message(pieces, []string{"avis.pdf"})
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, sha(pieces["avis.pdf"])), []byte("%PDF-1.7 autre contenu"), 0o644)
-	if _, err := Rebuild(stored, (&Pieces{Dir: dir}).Encoded); err == nil {
+	if _, err := Rebuild(stored, (&Pieces{FS: os.DirFS(dir)}).Encoded); err == nil {
 		t.Fatal("a file in pieces/ that does not match its name must be refused")
 	}
-	if _, err := Rebuild(stored, (&Pieces{Dir: t.TempDir()}).Encoded); err == nil {
+	if _, err := Rebuild(stored, (&Pieces{FS: os.DirFS(t.TempDir())}).Encoded); err == nil {
 		t.Fatal("a missing attachment must be an error")
 	}
 }
@@ -137,7 +137,7 @@ func TestInspectReadsInlineImagesInMessageOrder(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, sha(logo)), logo, 0o644)
 	os.WriteFile(filepath.Join(dir, sha(doc)), doc, 0o644)
-	if raw, err := Rebuild(stored, (&Pieces{Dir: dir, Budget: 1 << 20}).Encoded); err != nil || !bytes.Contains(raw, Encode(logo)) {
+	if raw, err := Rebuild(stored, (&Pieces{FS: os.DirFS(dir), Budget: 1 << 20}).Encoded); err != nil || !bytes.Contains(raw, Encode(logo)) {
 		t.Fatal("the inline image must be rebuilt from pieces/", err)
 	}
 }

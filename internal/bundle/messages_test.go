@@ -37,15 +37,15 @@ func folder(t *testing.T) (b *Bundle, withPiece, exact Row) {
 		"attachments_hash": msgv.AttachmentsHash([]msgv.Piece{{Name: "avis-012.pdf", SHA256: sha}})}
 	exact = Row{"ms_id": "ae06e196-0000013", "campaign_id": "ae06e196-f4cf", "recipient_email": "c.martin@exemple.fr",
 		"message_id": "ae06e196-0000013@exemple.fr", "message_hash": leafv.SHA256Hex([]byte(plain)), "attachments_hash": "none"}
-	b = &Bundle{Dir: dir}
-	b.MessagesRoot = b.FindMessages("")
+	b = &Bundle{FS: os.DirFS(dir), Dir: dir}
+	b.Messages = b.FindMessages("")
 	return b, withPiece, exact
 }
 
 func TestMessageRebuiltAndBoundToItsRow(t *testing.T) {
 	b, withPiece, exact := folder(t)
-	if b.MessagesRoot != b.Dir {
-		t.Fatalf("the messages unzipped in the bundle were not found (%q)", b.MessagesRoot)
+	if b.Messages == nil {
+		t.Fatal("the messages unzipped in the bundle were not found")
 	}
 	for _, row := range []Row{withPiece, exact} {
 		m, err := b.Message(row)

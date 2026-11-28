@@ -253,16 +253,51 @@ func TestSyntheticBundleAsZip(t *testing.T) {
 	}
 	zw.Close()
 	f.Close()
-	w, err := Open(context.Background(), zipPath, OpenOptions{WorkDir: t.TempDir()})
+	w, err := Open(context.Background(), zipPath, OpenOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !w.Extracted || w.Kind != Proof {
+	defer w.Close()
+	if !w.Archive || w.Kind != Proof || len(w.ArchiveSHA256) != 64 {
 		t.Fatalf("%+v", w)
+	}
+	// The archive is read in place: nothing is written next to it.
+	if entries, _ := os.ReadDir(filepath.Dir(zipPath)); len(entries) != 1 {
+		t.Fatalf("extraction folder created: %v", entries)
 	}
 	res, err := w.VerifyBundle(context.Background(), Options{}, nil)
 	if err != nil || !res.OK() {
 		t.Fatalf("zip: %v %v", err, res.Report.Problems)
+	}
+	if res.Doc.Exec.Archive != w.ArchiveSHA256 || !res.Report.MessagesChecked || res.Report.MessagesOK != 3 || !res.Report.ReceivedOK {
+		t.Fatalf("the procès-verbal must name the archive and the messages must be read from it: %+v", res.Report)
+	}
+	// Every other reading goes through the archive too: a line, its dossier
+	// and message, the statuses, the tokens, the trees, the search.
+	id := b.Lines[0].MsID
+	if lr, err := w.VerifyLine(context.Background(), id, LineOptions{}); err != nil || !lr.OK || !lr.Message.OK {
+		t.Fatalf("line: %v", err)
+	}
+	if d, err := w.LineDossier(context.Background(), id); err != nil || len(d.Leaves) < 2 || !d.Message.OK || d.Guide == "" {
+		t.Fatalf("dossier: %v", err)
+	}
+	if p, err := w.MessagePreview(context.Background(), id); err != nil || !p.OK {
+		t.Fatalf("preview: %v", err)
+	}
+	if st, err := w.Stats(); err != nil || st.Total != 3 {
+		t.Fatalf("stats: %v", err)
+	}
+	if toks, err := w.Tokens(context.Background()); err != nil || len(toks) != 4 {
+		t.Fatalf("tokens: %v %d", err, len(toks))
+	}
+	if e, err := w.TreesExport(context.Background()); err != nil || len(e.Trees) != 4 || len(e.Files) < 5 {
+		t.Fatalf("trees: %v", err)
+	}
+	if _, n, err := w.FindLines(id, 10); err != nil || n != 1 {
+		t.Fatalf("search: %v %d", err, n)
+	}
+	if files, err := w.Files(); err != nil || len(files) == 0 {
+		t.Fatalf("files: %v", err)
 	}
 }
 

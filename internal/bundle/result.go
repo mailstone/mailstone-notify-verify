@@ -5,8 +5,6 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,7 +100,7 @@ func sameInstant(local, rfc string) bool {
 // checkResult compares resultat.csv with the facts collected from
 // preuve.csv, and the opening line count with the result file.
 func (b *Bundle) checkResult(rep *Report, facts map[string]provenFact) {
-	f, err := os.Open(filepath.Join(b.Dir, "resultat.csv"))
+	f, err := b.FS.Open("resultat.csv")
 	if err != nil {
 		return // no result file in this bundle: nothing to compare
 	}

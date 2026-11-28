@@ -45,7 +45,7 @@ func (w *Workspace) VerifyBundle(ctx context.Context, opts Options, progress Pro
 		return res, fmt.Errorf("procès-verbal: %w", err)
 	}
 	res.Finished = time.Now()
-	res.Doc = bundleDoc(b, rep, files, execution(b.Dir, started, res.Finished, opts, horizon))
+	res.Doc = bundleDoc(b, rep, files, execution(w, started, res.Finished, opts, horizon))
 	return res, nil
 }
 

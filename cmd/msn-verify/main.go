@@ -64,13 +64,13 @@ func isBoolFlag(a string) bool { return strings.TrimLeft(a, "-") == "stellar" }
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  msn-verify bundle <dir|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf] [--workdir DIR]
-  msn-verify line <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out preuve.pdf] [--workdir DIR]
+  msn-verify bundle <dir|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf]
+  msn-verify line <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out preuve.pdf]
   msn-verify version
 
 <dir|zip> is the proof archive (<campaign>-preuve.zip), given as the archive
-itself or as the folder it was unzipped into. An archive is unzipped first,
-into a folder of the same name next to it (or in --workdir). The messages
+itself or as the folder it was unzipped into. An archive is read in place,
+without extraction; the documents record its SHA-256. The messages
 (messages/, pieces/, recu/) are read from the bundle, or from the folder
 named by --messages. With them, every message is rebuilt and its SHA-256
 compared with message_hash; "line" also writes the exact message
@@ -91,22 +91,18 @@ func command() string {
 	return strings.Join(args, " ")
 }
 
-// open reads the deliverable, saying what was extracted where.
-func open(path, workdir, messages, tsaAnchors string) (*verify.Workspace, error) {
+// open reads the deliverable; an archive is read in place and its
+// fingerprint said.
+func open(path, messages, tsaAnchors string) (*verify.Workspace, error) {
 	if err := verify.AddAnchorsFile(tsaAnchors); err != nil {
 		return nil, err
 	}
-	var last string
-	w, err := verify.Open(context.Background(), path, verify.OpenOptions{WorkDir: workdir, Messages: messages, Progress: func(e verify.Event) {
-		if e.Step == "extract" && e.Done == e.Total {
-			last = fmt.Sprintf("archive décompressée (%d entrées)", e.Total)
-		}
-	}})
+	w, err := verify.Open(context.Background(), path, verify.OpenOptions{Messages: messages})
 	if err != nil {
 		return nil, err
 	}
-	if w.Extracted {
-		fmt.Fprintln(os.Stderr, last, "dans", w.Dir)
+	if w.Archive {
+		fmt.Fprintln(os.Stderr, "archive lue en place, sans extraction · SHA-256", w.ArchiveSHA256)
 	}
 	return w, nil
 }
@@ -122,16 +118,16 @@ func runBundle(args []string) int {
 	horizon := fs.String("horizon", "", "Horizon server (default: chosen from the network named in trees.csv)")
 	out := fs.String("out", "", "where to write the procès-verbal (default: msn-verify-<campaign>-<date>.pdf here)")
 	messages := fs.String("messages", "", "folder of the unzipped messages archive (default: the bundle itself, when it holds messages/)")
-	workdir := fs.String("workdir", "", "where to unzip an archive (default: next to it)")
 	tsaAnchors := fs.String("tsa-anchors", "", "PEM file of additional timestamping authorities to trust (the eIDAS-listed Uanataca authorities are built in)")
 	fs.Parse(reorder(args))
 	if fs.NArg() != 1 {
 		usage()
 	}
-	w, err := open(fs.Arg(0), *workdir, *messages, *tsaAnchors)
+	w, err := open(fs.Arg(0), *messages, *tsaAnchors)
 	if err != nil {
 		return fail("error:", err)
 	}
+	defer w.Close()
 	if w.Kind == verify.Synthesis {
 		return runSynthesis(w)
 	}
@@ -185,16 +181,16 @@ func runLine(args []string) int {
 	horizon := fs.String("horizon", "", "Horizon server (default: chosen from the network named in trees.csv)")
 	messages := fs.String("messages", "", "folder of the unzipped messages archive (default: the bundle itself, when it holds messages/)")
 	emlOut := fs.String("eml", "", "where to write the exact message (default: msn-verify-<ms_id>-<date>.eml here)")
-	workdir := fs.String("workdir", "", "where to unzip an archive (default: next to it)")
 	tsaAnchors := fs.String("tsa-anchors", "", "PEM file of additional timestamping authorities to trust (the eIDAS-listed Uanataca authorities are built in)")
 	fs.Parse(reorder(args))
 	if fs.NArg() != 2 {
 		usage()
 	}
-	w, err := open(fs.Arg(0), *workdir, *messages, *tsaAnchors)
+	w, err := open(fs.Arg(0), *messages, *tsaAnchors)
 	if err != nil {
 		return fail("error:", err)
 	}
+	defer w.Close()
 	if w.Kind == verify.Synthesis {
 		return fail("error:", verify.ErrNotProof)
 	}

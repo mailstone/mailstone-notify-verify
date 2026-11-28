@@ -2,12 +2,12 @@ package verify
 
 import (
 	"context"
-	"os"
-	"path/filepath"
+	"io/fs"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
@@ -56,8 +56,8 @@ func (w *Workspace) Tokens(ctx context.Context) ([]TokenReport, error) {
 			out = append(out, r)
 			continue
 		}
-		seen[filepath.ToSlash(t.TSAFile)] = true
-		data, err := os.ReadFile(filepath.Join(b.Dir, filepath.FromSlash(t.TSAFile)))
+		seen[fsx.Name(t.TSAFile)] = true
+		data, err := b.ReadFile(t.TSAFile)
 		if err != nil {
 			r.Error = err.Error()
 			out = append(out, r)
@@ -70,13 +70,13 @@ func (w *Workspace) Tokens(ctx context.Context) ([]TokenReport, error) {
 		out = append(out, r)
 	}
 	// Token files no tree names: read for what they are.
-	entries, _ := os.ReadDir(filepath.Join(b.Dir, "tsa"))
+	entries, _ := fs.ReadDir(b.FS, "tsa")
 	for _, e := range entries {
 		name := "tsa/" + e.Name()
 		if e.IsDir() || seen[name] || !strings.HasSuffix(strings.ToLower(e.Name()), ".tsr") {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(b.Dir, "tsa", e.Name()))
+		data, err := b.ReadFile(name)
 		if err != nil {
 			continue
 		}

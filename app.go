@@ -19,6 +19,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 	"github.com/mailstone/mailstone-notify-verify/internal/verify"
@@ -85,6 +86,17 @@ func (a *App) startup(ctx context.Context) {
 			runtime.EventsEmit(ctx, "dropped", paths)
 		}
 	})
+}
+
+// shutdown releases the deliverable open, if any (an archive stays open
+// while it is read in place).
+func (a *App) shutdown(context.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ws != nil {
+		a.ws.Close()
+		a.ws = nil
+	}
 }
 
 // ------------------------------------------------------------ information
@@ -212,9 +224,8 @@ func (a *App) OpenPath(path string) error {
 type Opened struct {
 	Path      string            `json:"path"`
 	Dir       string            `json:"dir"`
-	Kind      string            `json:"kind"` // preuve, synthese
-	Extracted bool              `json:"extracted"`
-	IsZip     bool              `json:"isZip"`
+	Kind      string            `json:"kind"`  // preuve, synthese
+	IsZip     bool              `json:"isZip"` // a zip archive, read in place
 	ZipSHA256 string            `json:"zipSha256"`
 	ZipSize   int64             `json:"zipSize"`
 	Summary   verify.Summary    `json:"summary"`
@@ -223,49 +234,30 @@ type Opened struct {
 }
 
 // OpenDeliverable opens a folder or a zip archive (proof or summary). An
-// archive is unzipped into the working folder; a previous extraction of the
-// same archive there is replaced.
+// archive is read in place: nothing is extracted. The deliverable open
+// before is released.
 func (a *App) OpenDeliverable(path string) (*Opened, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s, _ := loadSettings(a.configDir)
-	work := s.WorkDir
-	if work == "" {
-		work = filepath.Join(a.cacheDir, "extraction")
-	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	isZip := !info.IsDir()
-	if isZip {
-		if err := os.MkdirAll(work, 0o755); err != nil {
-			return nil, err
-		}
-		target := filepath.Join(work, strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
-		// Only a folder that looks like one of our extractions is replaced.
-		if _, err := os.Stat(filepath.Join(target, "trees.csv")); err == nil {
-			os.RemoveAll(target)
-		} else if _, err := os.Stat(filepath.Join(target, "rapport.pdf")); err == nil {
-			os.RemoveAll(target)
-		}
-	}
-	ws, err := verify.Open(a.ctx, path, verify.OpenOptions{WorkDir: work, Progress: func(e verify.Event) { runtime.EventsEmit(a.ctx, "progress", e) }})
+	ws, err := verify.Open(a.ctx, path, verify.OpenOptions{})
 	if err != nil {
 		return nil, err
 	}
 	files, err := ws.Files()
 	if err != nil {
+		ws.Close()
 		return nil, err
 	}
-	o := &Opened{Path: path, Dir: ws.Dir, Kind: string(ws.Kind), Extracted: ws.Extracted, IsZip: isZip, Summary: ws.Summary(), Files: files}
-	if _, err := os.Stat(filepath.Join(ws.Dir, "GUIDE-TECHNIQUE.md")); err == nil {
-		o.HasGuide = true
+	o := &Opened{Path: path, Dir: ws.Dir, Kind: string(ws.Kind), IsZip: ws.Archive, Summary: ws.Summary(), Files: files, HasGuide: fsx.Exists(ws.FS, "GUIDE-TECHNIQUE.md")}
+	if ws.Archive {
+		o.ZipSHA256, o.ZipSize = ws.ArchiveSHA256, info.Size()
 	}
-	if isZip {
-		if d, err := hashFile(path); err == nil {
-			o.ZipSHA256, o.ZipSize = d.SHA256, d.Size
-		}
+	if a.ws != nil {
+		a.ws.Close()
 	}
 	a.ws, a.opened, a.bundleRes, a.lineRes = ws, o, nil, nil
 	return o, nil
@@ -461,7 +453,7 @@ func (a *App) SaveMessage(title, filterName string) (string, error) {
 	if ws == nil || ws.Bundle == nil || res == nil {
 		return "", errNoResult
 	}
-	if ws.Bundle.MessagesRoot == "" || res.Row["message_hash"] == "" {
+	if ws.Bundle.Messages == nil || res.Row["message_hash"] == "" {
 		return "", errNoMessage
 	}
 	m, err := ws.Bundle.Message(res.Row)
@@ -554,15 +546,32 @@ func (a *App) SaveTreesExport(title, filterName string) (string, error) {
 	return path, os.WriteFile(path, data, 0o644)
 }
 
-// OpenGuide opens the technical guide written in the proof archive.
+// OpenGuide opens the technical guide written in the proof archive with
+// the system's viewer. From an archive read in place, a copy is written in
+// the cache folder first: the viewer needs a file.
 func (a *App) OpenGuide() error {
 	ws, _, err := a.workspace()
 	if err != nil {
 		return err
 	}
-	p := filepath.Join(ws.Dir, "GUIDE-TECHNIQUE.md")
-	if _, err := os.Stat(p); err != nil {
+	const guide = "GUIDE-TECHNIQUE.md"
+	if !fsx.Exists(ws.FS, guide) {
 		return errNoGuide
+	}
+	if !ws.Archive {
+		return a.OpenPath(filepath.Join(ws.Dir, guide))
+	}
+	data, err := fsx.ReadFile(ws.FS, guide)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(a.cacheDir, "guides", verify.Short8(ws.Summary().Campaign))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	p := filepath.Join(dir, guide)
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		return err
 	}
 	return a.OpenPath(p)
 }

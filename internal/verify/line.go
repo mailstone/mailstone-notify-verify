@@ -113,7 +113,7 @@ func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOption
 		return res, fmt.Errorf("document: %w", err)
 	}
 	res.Finished = time.Now()
-	res.Doc = pdfv.LineDoc{MsID: msID, Campaign: target["campaign_id"], Exec: execution(b.Dir, res.Started, res.Finished, opts.Options, horizon),
+	res.Doc = pdfv.LineDoc{MsID: msID, Campaign: target["campaign_id"], Exec: execution(w, res.Started, res.Finished, opts.Options, horizon),
 		Message: res.Message, Leaves: res.Leaves, Verdict: res.Verdict, OK: res.OK}
 	for _, f := range files {
 		if used[f.Name] {
@@ -165,7 +165,7 @@ func (w *Workspace) checkLeaf(ctx context.Context, res *LineResult, used map[str
 	res.say("  arbre       %s index %d · racine %s · chemin %d frères %s", tree, l.Index, t.Root, len(path), mark(l.PathOK))
 	res.OK = res.OK && l.PathOK
 	used[filepath.ToSlash(t.TSAFile)] = true
-	tok, err := os.ReadFile(filepath.Join(b.Dir, t.TSAFile))
+	tok, err := b.ReadFile(t.TSAFile)
 	if err == nil {
 		r, err := tsav.Verify(tok, t.Root)
 		if err == nil {
@@ -204,7 +204,7 @@ func (w *Workspace) checkLeaf(ctx context.Context, res *LineResult, used map[str
 // Without the archive, message_hash is taken as the proof file has it.
 func (w *Workspace) lineMessage(res *LineResult, row bundle.Row, opts LineOptions) pdfv.MessageDoc {
 	b := w.Bundle
-	doc := pdfv.MessageDoc{Provided: b.MessagesRoot != "", Composed: row["message_hash"] != "", Expected: row["message_hash"]}
+	doc := pdfv.MessageDoc{Provided: b.Messages != nil, Composed: row["message_hash"] != "", Expected: row["message_hash"]}
 	res.say("Message")
 	switch {
 	case !doc.Composed:

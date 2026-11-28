@@ -149,13 +149,11 @@ function openSettings() {
         <div class="form-row"><label class="check"><input type="checkbox" id="s-stellar" ${s.stellar ? 'checked' : ''}> <span>${esc(t('settings.stellar'))}</span></label></div>
         <div class="form-row"><label for="s-horizon">${esc(t('settings.horizon'))}</label><input type="url" id="s-horizon" value="${esc(s.horizon || '')}" placeholder="https://horizon.stellar.org"><p class="hint">${esc(t('settings.horizonHint'))}</p></div>
         <div class="form-row"><label for="s-anchors">${esc(t('settings.anchors'))}</label><div class="form-inline"><input type="text" id="s-anchors" value="${esc(s.tsaAnchors || '')}"><button class="btn btn-secondary" id="s-anchors-pick">${esc(t('settings.choose'))}</button></div><p class="hint">${esc(t('settings.anchorsHint'))}</p></div>
-        <div class="form-row"><label for="s-workdir">${esc(t('settings.workdir'))}</label><div class="form-inline"><input type="text" id="s-workdir" value="${esc(s.workDir || '')}"><button class="btn btn-secondary" id="s-workdir-pick">${esc(t('settings.choose'))}</button></div><p class="hint">${esc(t('settings.workdirHint'))} ${esc(state.info ? state.info.cacheDir : '')}</p></div>
         <div class="modal-actions"><button class="btn btn-secondary" id="s-cancel">${esc(t('common.cancel'))}</button><button class="btn btn-primary" id="s-save">${esc(t('settings.save'))}</button></div>`);
     $('s-cancel').onclick = closeModal;
     $('s-anchors-pick').onclick = async () => { try { const p = await Go().ChooseFile(t('dialog.pem'), t('filter.pem'), '*.pem'); if (p) $('s-anchors').value = p; } catch (e) { fail(e); } };
-    $('s-workdir-pick').onclick = async () => { try { const p = await Go().ChooseFolder(t('dialog.workdir')); if (p) $('s-workdir').value = p; } catch (e) { fail(e); } };
     $('s-save').onclick = async () => {
-        state.settings = { ...state.settings, lang: $('s-lang').value, stellar: $('s-stellar').checked, horizon: $('s-horizon').value.trim(), tsaAnchors: $('s-anchors').value.trim(), workDir: $('s-workdir').value.trim() };
+        state.settings = { ...state.settings, lang: $('s-lang').value, stellar: $('s-stellar').checked, horizon: $('s-horizon').value.trim(), tsaAnchors: $('s-anchors').value.trim() };
         await saveSettings();
         $('stellar-toggle').checked = state.settings.stellar;
         applyLanguage(state.settings.lang || detectLanguage());
@@ -242,7 +240,8 @@ function renderOpened() {
         facts.push([t('opened.kind'), esc(t('opened.synthText'))]);
     }
     if (o.isZip) facts.push([t('opened.zip'), `<code>${esc(o.path)}</code><br><span class="muted">${esc(t('opened.zipSize', { size: fmtBytes(o.zipSize), hash: '' }))}</span><code>${esc(o.zipSha256)}</code>`]);
-    facts.push([t('opened.dir'), `<code>${esc(o.dir)}</code>`]);
+    if (o.isZip) facts.push([t('opened.reading'), esc(t('opened.readInPlace'))]);
+    else facts.push([t('opened.dir'), `<code>${esc(o.dir)}</code>`]);
     $('opened-facts').innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('');
     $('fingerprint-block').hidden = !o.isZip;
     $('guide-block').hidden = !(isProof && o.hasGuide);
@@ -770,7 +769,6 @@ async function init() {
     if (window.runtime) {
         try { window.runtime.OnFileDrop(() => {}, false); } catch (e) { /* older runtime */ }
         window.runtime.EventsOn('dropped', (paths) => { if (paths && paths.length) openPath(paths[0]); });
-        window.runtime.EventsOn('progress', (e) => { if (e && e.Step === 'extract') { $('open-progress').hidden = false; $('open-progress').textContent = t('drop.progress', { done: fmtNum(e.Done), total: fmtNum(e.Total) }); } });
         window.runtime.EventsOn('log', (m) => { logLines.push(m); const el = $('verify-log'); el.textContent = logLines.slice(-400).join('\n'); el.scrollTop = el.scrollHeight; if (document.body.classList.contains('advanced')) el.hidden = false; });
     }
     const dz = $('dropzone');

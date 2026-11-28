@@ -45,12 +45,12 @@ go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
 ### Utiliser
 
 ```
-msn-verify bundle <dossier|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf] [--workdir DIR]
-msn-verify line   <dossier|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out preuve.pdf] [--workdir DIR]
+msn-verify bundle <dossier|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf]
+msn-verify line   <dossier|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out preuve.pdf]
 msn-verify version
 ```
 
-`<dossier|zip>` est l'archive de preuve, donnée telle quelle ou déjà décompressée. Une archive est d'abord décompressée dans un dossier du même nom, à côté d'elle ou dans `--workdir` ; une entrée qui sortirait de ce dossier, un lien symbolique ou une archive dont la taille annoncée dépasse le plafond sont refusés.
+`<dossier|zip>` est l'archive de preuve, donnée telle quelle ou déjà décompressée. Une archive est lue en place, sans rien extraire sur le disque, quelle que soit sa taille ; son empreinte SHA-256 est consignée dans le procès-verbal. Les fichiers lus en entier (jetons, enregistrements, rapport, messages, pièces) sont plafonnés à 256 Mo chacun ; le fichier de preuve et le fichier de résultat sont lus en flux.
 
 **Vérifier toute la campagne** :
 
@@ -151,12 +151,12 @@ go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
 ### Use
 
 ```
-msn-verify bundle <dir|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf] [--workdir DIR]
-msn-verify line   <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out proof.pdf] [--workdir DIR]
+msn-verify bundle <dir|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf]
+msn-verify line   <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out proof.pdf]
 msn-verify version
 ```
 
-`<dir|zip>` is the proof archive, as the archive itself or as the folder it was unzipped into. An archive is unzipped first, into a folder of the same name next to it or in `--workdir`; an entry that would land outside that folder, a symbolic link, or an archive whose announced size exceeds the cap is refused.
+`<dir|zip>` is the proof archive, as the archive itself or as the folder it was unzipped into. An archive is read in place, nothing is extracted on disk, whatever its size; its SHA-256 is recorded in the procès-verbal. Files read whole (tokens, records, report, messages, attachments) are capped at 256 MB each; the proof file and the result file are streamed.
 
 **Verify the whole campaign**: `msn-verify bundle <campaign>-preuve.zip --stellar`. `bundle` recomputes every leaf of `preuve.csv`, rebuilds every tree of `trees.csv` (link leaf at index 0, chain to the previous token), opens every `.tsr` token (CMS signature, RSASSA-PSS included; timeStamping usage; signed imprint = root; chain up to a trusted authority), checks `opening.json` and `closing.json` (including the hashes of the delivered files), verifies the electronic seal of `rapport.pdf` and the files it names, and with `--stellar` confirms the memo of every transaction on a Horizon server. When the messages are in the bundle, every message is rebuilt (attachment bodies put back from `pieces/`, base64 on 76 columns, CRLF), its SHA-256 compared with `message_hash`, its recipient, identifiers and attachments with the row; `recu/` and `pieces.csv` are compared with the opening leaf. Without them, `message_hash` is taken as the proof file states it, and the output says so. The account ends with `VERDICT  conforme` or `VERDICT  NON CONFORME` and the list of discrepancies. Exit code 0 when everything is consistent, 1 otherwise, 2 on a usage error.
 

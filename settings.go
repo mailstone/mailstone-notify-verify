@@ -15,7 +15,6 @@ type Settings struct {
 	Stellar    bool   `json:"stellar"`    // query Horizon during a verification
 	Horizon    string `json:"horizon"`    // "" picks the network named in trees.csv
 	TSAAnchors string `json:"tsaAnchors"` // PEM of additional timestamping authorities
-	WorkDir    string `json:"workDir"`    // where archives are unzipped ("" : the cache folder)
 }
 
 func settingsPath(dir string) string { return filepath.Join(dir, "config.json") }

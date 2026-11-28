@@ -3,11 +3,9 @@ package verify
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
-	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/sealv"
 )
 
@@ -45,7 +43,7 @@ func (r *SynthesisResult) problem(format string, a ...any) {
 // what VerifyBundle needs.
 func (w *Workspace) VerifySynthesis(ctx context.Context) (*SynthesisResult, error) {
 	res := &SynthesisResult{Started: time.Now()}
-	data, err := os.ReadFile(filepath.Join(w.Dir, "rapport.pdf"))
+	data, err := fsx.ReadFile(w.FS, "rapport.pdf")
 	if err != nil {
 		return nil, fmt.Errorf("rapport.pdf: %w", err)
 	}
@@ -71,9 +69,8 @@ func (w *Workspace) VerifySynthesis(ctx context.Context) (*SynthesisResult, erro
 				return nil, err
 			}
 			fc := FileCheck{Name: name, Expected: want}
-			fd, err := os.ReadFile(filepath.Join(w.Dir, filepath.FromSlash(name)))
-			if err == nil {
-				fc.Present, fc.Size, fc.Actual = true, int64(len(fd)), leafv.SHA256Hex(fd)
+			if sha, size, err := fsx.HashFile(w.FS, name); err == nil {
+				fc.Present, fc.Size, fc.Actual = true, size, sha
 				fc.OK = fc.Actual == want
 			}
 			res.Files = append(res.Files, fc)

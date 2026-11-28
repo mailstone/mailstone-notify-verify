@@ -9,11 +9,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"mime"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 )
 
 // MarkerPrefix starts the line that stands for an attachment body in a
@@ -153,11 +154,12 @@ func AttachmentsHash(pieces []Piece) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Pieces reads attachments from a pieces/ directory, checks each against the
-// hash and size its message names, and keeps the encoded form of the ones
-// shared by many messages (up to Budget bytes).
+// Pieces reads attachments from a pieces/ folder (a folder on disk or the
+// one inside the archive), checks each against the hash and size its
+// message names, and keeps the encoded form of the ones shared by many
+// messages (up to Budget bytes).
 type Pieces struct {
-	Dir    string
+	FS     fs.FS
 	Budget int
 	cache  map[string][]byte
 	used   int
@@ -168,7 +170,7 @@ func (p *Pieces) Encoded(sha string, size int64) ([]byte, error) {
 	if b, ok := p.cache[sha]; ok {
 		return b, nil
 	}
-	data, err := os.ReadFile(filepath.Join(p.Dir, sha))
+	data, err := fsx.ReadFile(p.FS, sha)
 	if err != nil {
 		return nil, fmt.Errorf("attachment %s: %w", sha, err)
 	}

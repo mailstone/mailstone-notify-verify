@@ -5,13 +5,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"time"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
 	"github.com/mailstone/mailstone-notify-verify/internal/merklev"
 	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
@@ -200,10 +199,10 @@ func (w *Workspace) LineDossier(ctx context.Context, msID string) (*LineDossier,
 	rules, _ := FormatRules()
 	d := &LineDossier{Tool: Tool, Version: Version, GeneratedAt: time.Now(), Bundle: w.Path, Campaign: b.CampaignID(), MsID: msID,
 		Recipient: target["recipient_email"], Rules: rules, Message: MessageDossier{Hash: target["message_hash"]}}
-	if exists(filepath.Join(w.Dir, "GUIDE-TECHNIQUE.md")) {
+	if fsx.Exists(w.FS, "GUIDE-TECHNIQUE.md") {
 		d.Guide = "GUIDE-TECHNIQUE.md"
 	}
-	if b.MessagesRoot != "" && target["message_hash"] != "" {
+	if b.Messages != nil && target["message_hash"] != "" {
 		if m, err := b.Message(target); err == nil {
 			d.Message.Rebuilt, d.Message.Source, d.Message.Size, d.Message.OK = true, m.Source, len(m.Raw), m.OK() && m.SHA256 == target["message_hash"]
 			for _, p := range m.Info.Pieces {
@@ -267,7 +266,7 @@ func (w *Workspace) leafDossier(ctx context.Context, msID, kind, prefix string, 
 	}
 	if t.TSAFile != "" {
 		tok := &TokenDossier{File: t.TSAFile}
-		if data, err := os.ReadFile(filepath.Join(b.Dir, t.TSAFile)); err != nil {
+		if data, err := b.ReadFile(t.TSAFile); err != nil {
 			tok.Error = err.Error()
 		} else {
 			tok.SHA256, tok.Base64 = leafv.SHA256Hex(data), base64.StdEncoding.EncodeToString(data)
@@ -405,8 +404,8 @@ func (w *Workspace) TreesExport(ctx context.Context) (*TreesExport, error) {
 	}
 	out.Opening, out.Closing = record(b.Opening), record(b.Closing)
 	for _, name := range []string{"resultat.csv", "preuve.csv", "trees.csv", "rapport.pdf", "opening.json", "closing.json", "pieces.csv", "GUIDE-TECHNIQUE.md"} {
-		if data, err := os.ReadFile(filepath.Join(b.Dir, name)); err == nil {
-			out.Files[name] = leafv.SHA256Hex(data)
+		if sha, _, err := fsx.HashFile(b.FS, name); err == nil {
+			out.Files[name] = sha
 		}
 	}
 	for _, t := range b.Trees {
@@ -429,7 +428,7 @@ func (w *Workspace) TreesExport(ctx context.Context) (*TreesExport, error) {
 			}
 		}
 		if t.TSAFile != "" {
-			if data, err := os.ReadFile(filepath.Join(b.Dir, t.TSAFile)); err == nil {
+			if data, err := b.ReadFile(t.TSAFile); err == nil {
 				e.TSABase64 = base64.StdEncoding.EncodeToString(data)
 				if e.TSASHA256 == "" {
 					e.TSASHA256 = leafv.SHA256Hex(data)
