@@ -2,9 +2,10 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; numérotation [SemVer](https://semver.org/lang/fr/).
 
-## [0.1.0] — 2026-11-28
+## [1.0.0] — 2026-11-28
 
-Première version de recette de l'application de bureau, et reprise de la commande dans ce dépôt.
+Première version publiée de l'application de bureau, après recette sur les cinq dossiers de preuve réels d'une campagne
+de novembre 2026 (7 182 destinataires), et reprise de la commande dans ce dépôt.
 
 ### Ajouté
 
@@ -27,8 +28,9 @@ Première version de recette de l'application de bureau, et reprise de la comman
   qu'affiché sous un en-tête qui nomme le dossier et l'empreinte de l'archive, avec la mention que le procès-verbal
   PDF fait foi.
 - **Calcul d'empreinte** (bouton sur la ligne des onglets) : une petite fenêtre qui calcule le SHA-256 de n'importe quel
-  fichier, choisi ou déposé, le compare à une empreinte attendue et garde la liste des fichiers calculés ; pour
-  contrôler sans quitter l'application les empreintes qu'elle affiche ou qu'un courriel annonce.
+  fichier, choisi ou déposé, ou d'un texte collé (le texte exact d'une feuille, copié du dossier technique, redonne
+  l'empreinte de la feuille), le compare à une empreinte attendue et garde la liste des calculs ; pour contrôler sans
+  quitter l'application les empreintes qu'elle affiche ou qu'un courriel annonce.
 - Le bouton « Vérifier les jetons de l'archive » est grisé tant qu'aucune archive de preuve n'est ouverte.
 - L'archive zip est acceptée telle quelle (`<dir|zip>`) et **lue en place, sans extraction** sur le disque, par la
   commande comme par l'application ; l'empreinte SHA-256 de l'archive est consignée dans les documents. La commande

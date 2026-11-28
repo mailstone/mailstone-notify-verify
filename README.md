@@ -19,7 +19,7 @@ Quand une campagne MailStone Notify est clôturée, son destinataire reçoit un 
 
 Il est **indépendant par construction** : il réimplémente les formats publiés (message, feuille, arbre, archive) à partir de leur description et ne partage aucun code avec le service qui a envoyé la campagne. Il travaille **hors ligne** ; le seul accès réseau possible, la consultation de la blockchain Stellar, n'a lieu que si vous le demandez (`--stellar`). Rien ne sort de votre poste.
 
-Il existe sous deux formes, sur le même moteur : l'application de bureau **MailStone Notify Verify** (`msn-verify-desktop`, Windows, macOS et Linux : on dépose l'archive, lue en place sans extraction, on lit le verdict, on enregistre les documents ou on imprime l'écran ; l'arbre de chaque fait se dessine dans la fiche du destinataire ; un calculateur d'empreinte SHA-256 est à portée de main ; un interrupteur « Mode avancé » montre les détails techniques) et la ligne de commande `msn-verify`, pour l'audit scripté. Les deux produisent les mêmes documents.
+Il existe sous deux formes, sur le même moteur : l'application de bureau **MailStone Notify Verify** (`msn-verify-desktop`, Windows, macOS et Linux : on dépose l'archive, lue en place sans extraction, on lit le verdict, on enregistre les documents ou on imprime l'écran ; l'arbre de chaque fait se dessine dans la fiche du destinataire ; un calculateur d'empreinte SHA-256 (fichier ou texte collé) est à portée de main ; un interrupteur « Mode avancé » montre les détails techniques) et la ligne de commande `msn-verify`, pour l'audit scripté. Les deux produisent les mêmes documents.
 
 ### Ce que vous avez reçu
 
@@ -125,7 +125,7 @@ When a MailStone Notify campaign is closed, its recipient gets a proof bundle: e
 
 It is **independent by construction**: it re-implements the published formats (message, leaf, tree, archive) from their description and shares no code with the service that sent the campaign. It works **offline**; the only possible network access, reading the Stellar blockchain, happens only when asked (`--stellar`). Nothing leaves your computer.
 
-It comes in two forms, on the same engine: the desktop application **MailStone Notify Verify** (`msn-verify-desktop`, Windows, macOS and Linux: drop the archive, read in place without extraction, read the verdict, save the documents or print the screen; the tree of every fact is drawn in the recipient's card; a SHA-256 checksum calculator is at hand; an "Advanced mode" switch shows the technical details) and the command `msn-verify`, for scripted audits. Both produce the same documents.
+It comes in two forms, on the same engine: the desktop application **MailStone Notify Verify** (`msn-verify-desktop`, Windows, macOS and Linux: drop the archive, read in place without extraction, read the verdict, save the documents or print the screen; the tree of every fact is drawn in the recipient's card; a SHA-256 checksum calculator (file or pasted text) is at hand; an "Advanced mode" switch shows the technical details) and the command `msn-verify`, for scripted audits. Both produce the same documents.
 
 ### What you received
 
