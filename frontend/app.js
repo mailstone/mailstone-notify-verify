@@ -722,6 +722,16 @@ async function init() {
     $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
     document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => showView(b.dataset.view); });
+    // The steps show where the reader is; clicking one goes to its card.
+    const gotoStep = (n) => {
+        showView('verify');
+        if (n === 1) { ($('card-opened').hidden ? $('card-open') : $('card-opened')).scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+        if (!state.opened) { toast(errorText('E_NO_WORKSPACE'), { error: true }); return; }
+        if (n === 2) { $('card-verify').scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+        if ($('card-result').hidden) { toast(errorText('E_NO_RESULT'), { error: true }); $('verify-btn').focus(); return; }
+        $('card-result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+    [1, 2, 3].forEach((n) => { const el = $('step-' + n); el.onclick = () => gotoStep(n); el.setAttribute('role', 'button'); el.tabIndex = 0; el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); gotoStep(n); } }; });
 
     const pickArchive = async () => { try { const p = await Go().ChooseArchive(t('dialog.archive'), t('filter.zip')); if (p) openPath(p); } catch (e) { fail(e); } };
     $('choose-archive').onclick = (e) => { e.stopPropagation(); pickArchive(); };
