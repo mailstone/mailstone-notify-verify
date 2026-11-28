@@ -199,7 +199,7 @@ func WriteBundle(path string, b BundleDoc) error {
 	d.execution(b.Exec)
 
 	d.h2("Résultats")
-	w := []float64{84, 30, 30, 30}
+	w := []float64{100, 26, 24, 24}
 	d.head(w, []string{"Contrôle", "Vérifiés", "Conformes", "En échec"})
 	lignes := "Lignes : feuilles recalculées, place dans l'arbre"
 	if b.Corrections > 0 {
@@ -220,7 +220,7 @@ func WriteBundle(path string, b BundleDoc) error {
 		if !b.ResultOK {
 			s = "EN ÉCHEC"
 		}
-		d.row(w, []string{"Fichier de résultat : statut et date de chaque ligne = faits prouvés, lignes annoncées", n(b.ResultRows), s, ""}, !b.ResultOK)
+		d.row(w, []string{"Fichier de résultat : statut et date de chaque ligne conformes aux faits prouvés, lignes annoncées au complet", n(b.ResultRows), s, ""}, !b.ResultOK)
 	}
 	if b.Exec.Stellar {
 		d.row(w, []string{"Transactions Stellar : existence, succès, mémo = racine", n(b.Stellar), n(b.StellarOK), n(b.Stellar - b.StellarOK)}, b.Stellar != b.StellarOK)
@@ -452,7 +452,11 @@ func (d *doc) head(w []float64, cells []string) {
 	d.pdf.Ln(5)
 }
 
+// row writes one line of a table. The first cell is wrapped on as many
+// lines as its text needs, so that a long label never runs into the next
+// column; the other cells sit on the first line.
 func (d *doc) row(w []float64, cells []string, bad bool) {
+	const lh = 5.5
 	if bad {
 		d.pdf.SetFillColor(koFill[0], koFill[1], koFill[2])
 		d.font("", 8.5, koInk)
@@ -460,14 +464,57 @@ func (d *doc) row(w []float64, cells []string, bad bool) {
 		d.pdf.SetFillColor(fill[0], fill[1], fill[2])
 		d.font("", 8.5, ink)
 	}
-	for i, c := range cells {
+	lines := d.wrap(cells[0], w[0]-1)
+	h := lh * float64(len(lines))
+	if _, ph := d.pdf.GetPageSize(); d.pdf.GetY()+h > ph-16 {
+		d.pdf.AddPage()
+	}
+	x, y := d.pdf.GetX(), d.pdf.GetY()
+	if bad {
+		total := 0.0
+		for _, c := range w[:len(cells)] {
+			total += c
+		}
+		d.pdf.Rect(x, y, total, h, "F")
+	}
+	for i, l := range lines {
+		d.pdf.SetXY(x, y+lh*float64(i))
+		d.pdf.CellFormat(w[0], lh, d.tr(l), "", 0, "L", false, 0, "")
+	}
+	cx := x + w[0]
+	for i := 1; i < len(cells); i++ {
 		align := "L"
-		if i > 0 && len(cells) <= 4 {
+		if len(cells) <= 4 {
 			align = "R"
 		}
-		d.pdf.CellFormat(w[i], 5.5, d.tr(c), "", 0, align, bad, 0, "")
+		d.pdf.SetXY(cx, y)
+		d.pdf.CellFormat(w[i], lh, d.tr(cells[i]), "", 0, align, false, 0, "")
+		cx += w[i]
 	}
-	d.pdf.Ln(5.5)
+	d.pdf.SetXY(x, y+h)
+}
+
+// wrap breaks a text into lines no wider than w, on spaces, measured in the
+// current font (the text is translated for the font when measured).
+func (d *doc) wrap(text string, w float64) []string {
+	var lines []string
+	cur := ""
+	for _, word := range strings.Fields(text) {
+		try := word
+		if cur != "" {
+			try = cur + " " + word
+		}
+		if cur != "" && d.pdf.GetStringWidth(d.tr(try)) > w {
+			lines = append(lines, cur)
+			cur = word
+			continue
+		}
+		cur = try
+	}
+	if cur != "" || len(lines) == 0 {
+		lines = append(lines, cur)
+	}
+	return lines
 }
 
 // rowSmall is a table row in a smaller font, for wide tables.
