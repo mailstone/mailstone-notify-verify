@@ -270,3 +270,65 @@ func TestSyntheticTokenNeedsItsAuthority(t *testing.T) {
 		t.Fatalf("covers %v signature %v chain %v (%s)", r.CoversHash, r.SignatureOK, r.ChainOK, r.ChainNote)
 	}
 }
+
+func TestSyntheticStatsOriginalAndPreview(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 5, Correction: true, Attachment: true})
+	w, err := Open(context.Background(), b.Dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Statuses: 5 lines, the last one unknown address, the second corrected to delivered.
+	st, err := w.Stats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.File != "resultat.csv" || st.Total != 5 || st.Delivered != 4 || st.NotDelivered != 1 || len(st.ByStatus) != 2 || st.ByStatus[0].Status != "Acheminé" {
+		t.Fatalf("stats %+v", st)
+	}
+	if len(st.ByDomain) != 1 || st.ByDomain[0].Domain != "example.test" || st.ByDomain[0].Delivered != 4 {
+		t.Fatalf("domains %+v", st.ByDomain)
+	}
+	out := filepath.Join(t.TempDir(), "non-remis.csv")
+	n, err := w.WriteNotDelivered(out)
+	if err != nil || n != 1 {
+		t.Fatalf("not delivered: %d %v", n, err)
+	}
+	data, _ := os.ReadFile(out)
+	lines := strings.Split(strings.TrimRight(string(data), "\r\n"), "\r\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "Civilité;Prénom NOM;Adresse mail;ms_id;") || !strings.Contains(lines[1], "Adresse inconnue") {
+		t.Fatalf("export:\n%s", data)
+	}
+	// The customer's own copy of the address file is the one sealed.
+	oc, err := w.CompareOriginal(filepath.Join(b.Dir, "recu", "input.csv"))
+	if err != nil || !oc.MatchesInput || oc.MatchesHTML || oc.LineCount != "5" || oc.SealedInput == "" {
+		t.Fatalf("original: %v %+v", err, oc)
+	}
+	oc, _ = w.CompareOriginal(filepath.Join(b.Dir, "recu", "template.html"))
+	if oc.MatchesInput || !oc.MatchesHTML {
+		t.Fatalf("template: %+v", oc)
+	}
+	oc, _ = w.CompareOriginal(filepath.Join(b.Dir, "trees.csv"))
+	if oc.MatchesInput || oc.MatchesHTML || oc.MatchesText {
+		t.Fatalf("unrelated file matched: %+v", oc)
+	}
+	// Preview: headers and text of the first message, its attachment saved under its name.
+	p, err := w.MessagePreview(context.Background(), b.Lines[0].MsID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.OK || p.Headers["To"] != b.Lines[0].Recipient || p.Headers["Subject"] != "Avis de test" || !strings.Contains(p.Text, "Bonjour") || len(p.Pieces) != 1 {
+		t.Fatalf("preview %+v", p)
+	}
+	name, body, err := w.PieceData(context.Background(), b.Lines[0].MsID, p.Pieces[0].SHA256)
+	if err != nil || name != "avis.txt" || !strings.HasPrefix(string(body), "Avis de test") {
+		t.Fatalf("piece: %v %q", err, name)
+	}
+	if _, _, err := w.PieceData(context.Background(), b.Lines[0].MsID, strings.Repeat("0", 64)); err == nil {
+		t.Fatal("unknown piece accepted")
+	}
+	// A line without attachment: a text message, no piece.
+	p, err = w.MessagePreview(context.Background(), b.Lines[2].MsID)
+	if err != nil || len(p.Pieces) != 0 || !strings.Contains(p.Text, "Ceci est un avis de test") {
+		t.Fatalf("preview 3: %v %+v", err, p)
+	}
+}

@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SOURCE_URL = 'https://github.com/mailstone/mailstone-notify-verify';
 
-const state = { info: null, settings: {}, opened: null, outcome: null, synth: null, line: null, dossier: null, hits: null, timeline: null, busy: false, view: 'verify' };
+const state = { info: null, settings: {}, opened: null, outcome: null, synth: null, line: null, dossier: null, preview: null, stats: null, hits: null, timeline: null, busy: false, view: 'verify' };
 const journal = [];
 let logLines = [];
 
@@ -199,7 +199,7 @@ async function openPath(path) {
     $('open-progress').textContent = t('drop.opening');
     try {
         const o = await Go().OpenDeliverable(path);
-        state.opened = o; state.outcome = null; state.synth = null; state.line = null; state.dossier = null; state.hits = null; state.timeline = null;
+        state.opened = o; state.outcome = null; state.synth = null; state.line = null; state.dossier = null; state.preview = null; state.stats = null; state.hits = null; state.timeline = null;
         logLines = [];
         journalAdd('open', `${o.path} · ${o.kind === 'preuve' ? t('opened.proof') : t('opened.synthesis')}${o.summary.Campaign ? ' · ' + o.summary.Campaign : ''}`, true);
         renderOpened();
@@ -244,6 +244,8 @@ function renderOpened() {
     $('opened-facts').innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('');
     $('fingerprint-block').hidden = !o.isZip;
     $('guide-block').hidden = !(isProof && o.hasGuide);
+    $('orig-block').hidden = !isProof;
+    $('orig-result').textContent = ''; $('orig-result').className = 'fingerprint-result'; $('orig-detail').textContent = '';
     $('fingerprint-input').value = ''; $('fingerprint-result').textContent = ''; $('fingerprint-result').className = 'fingerprint-result';
     const files = o.files || [];
     $('opened-files-summary').textContent = t('opened.files', { n: fmtNum(files.length) });
@@ -346,6 +348,7 @@ function renderResult() {
     $('synth-next').hidden = true;
     $('result-advanced').hidden = false;
     $('trees-block').hidden = false;
+    loadStats();
     const trees = rep.TreeResults || [];
     $('trees-table').innerHTML = `<thead><tr><th>${esc(t('common.tree'))}</th><th>${esc(t('common.leaves'))}</th><th>${esc(t('common.root'))}</th><th>${esc(t('common.token'))}</th><th>${esc(t('common.date'))}</th><th>Stellar</th></tr></thead><tbody>` +
         trees.map((x) => `<tr><td>${esc(x.Name)}</td><td>${fmtNum(x.Leaves)}</td><td><code>${esc(short(x.Root, 20))}</code> <span class="${x.RootOK ? 'ok' : 'ko'}">${x.RootOK ? '✓' : '✗'}</span></td><td>${esc(x.TSAProvider)} <span class="${x.TokenOK ? 'ok' : 'ko'}">${x.TokenOK ? '✓' : '✗'}</span><div class="muted">${esc(x.TokenNote || '')}</div></td><td>${esc(x.TSATime || '')}</td><td><code>${esc(short(x.StellarTx, 16))}</code><div class="muted">${esc(x.StellarNote || '')}</div></td></tr>`).join('') + '</tbody>';
@@ -378,6 +381,7 @@ function renderSynth() {
     $('goto-lines').hidden = true;
     $('goto-timeline').hidden = true;
     $('synth-next').hidden = false;
+    $('stats-block').hidden = true;
     $('result-advanced').hidden = false;
     $('trees-block').hidden = true;
     $('trees-table').innerHTML = '';
@@ -432,6 +436,8 @@ async function verifyLine(id) {
         state.line = r;
         journalAdd('line', `${id} · ${r.ok ? t('lines.ok.title') : t('lines.ko.title')}`, r.ok);
         try { state.dossier = await Go().LineDossier(id); } catch (e) { state.dossier = null; }
+        state.preview = null;
+        if (r.message && r.message.Provided && r.message.Composed) { try { state.preview = await Go().MessagePreview(id); } catch (e) { state.preview = null; } }
         renderLine();
         $('card-line').hidden = false;
         $('card-line').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -472,6 +478,7 @@ function renderLine() {
     $('line-checks').innerHTML = items.join('');
     $('save-eml').disabled = !(m.Provided && m.Composed && m.OK);
     renderDossier();
+    renderPreview();
     const keys = Object.keys(row).filter((k) => row[k] !== '').sort();
     $('line-row').innerHTML = '<tbody>' + keys.map((k) => `<tr><td>${esc(k)}</td><td class="mono">${esc(row[k])}</td></tr>`).join('') + '</tbody>';
     $('line-trace').textContent = (r.trace || []).join('\n');
@@ -577,6 +584,71 @@ async function checkToken() {
     } catch (e) { fail(e, t('tool.token.title')); }
 }
 
+// ---- statuses, original file, message preview
+
+async function loadStats() {
+    try { state.stats = await Go().Stats(); } catch (e) { state.stats = null; }
+    renderStats();
+}
+function renderStats() {
+    const st = state.stats;
+    $('stats-block').hidden = !st;
+    if (!st) return;
+    const pct = (n) => st.total ? ' · ' + (100 * n / st.total).toFixed(1).replace('.', currentLang === 'fr' ? ',' : '.') + ' %' : '';
+    $('stats-tiles').innerHTML = `
+        <div class="tile"><div class="tile-n">${fmtNum(st.total)}</div><div class="tile-l">${esc(t('stats.total'))}</div></div>
+        <div class="tile ok"><div class="tile-n">${fmtNum(st.delivered)}</div><div class="tile-l">${esc(t('stats.delivered'))}${esc(pct(st.delivered))}</div></div>
+        <div class="tile ${st.notDelivered ? 'ko' : ''}"><div class="tile-n">${fmtNum(st.notDelivered)}</div><div class="tile-l">${esc(t('stats.notDelivered'))}${esc(pct(st.notDelivered))}</div></div>`;
+    $('stats-status').innerHTML = `<thead><tr><th>${esc(t('stats.byStatus'))}</th><th>${esc(t('stats.total'))}</th></tr></thead><tbody>` +
+        (st.byStatus || []).map((x) => `<tr><td>${esc(x.status || '—')}</td><td>${fmtNum(x.count)}</td></tr>`).join('') + '</tbody>';
+    const dom = (st.byDomain || []).slice(0, 12);
+    $('stats-domain').innerHTML = `<thead><tr><th>${esc(t('stats.byDomain'))}</th><th>${esc(t('stats.delivered'))} / ${esc(t('stats.total'))}</th></tr></thead><tbody>` +
+        dom.map((x) => `<tr><td>${esc(x.domain)}</td><td>${fmtNum(x.delivered)} / ${fmtNum(x.count)}</td></tr>`).join('') + '</tbody>';
+    $('export-notdelivered').disabled = !st.notDelivered;
+}
+async function exportNotDelivered() {
+    try {
+        const r = await Go().SaveNotDelivered(t('dialog.saveCsv'), t('filter.csv'));
+        journalAdd('saveCsv', `${r.lines} · ${r.path}`, true);
+        toast(t('stats.exported', { n: fmtNum(r.lines), path: r.path }), { path: r.path });
+    } catch (e) { fail(e, t('journal.a.saveCsv')); }
+}
+async function compareOriginal() {
+    try {
+        const r = await Go().CompareOriginal(t('dialog.original'), t('filter.any'));
+        const el = $('orig-result');
+        const match = r.matchesInput || r.matchesHtml || r.matchesText;
+        el.className = 'fingerprint-result ' + (match ? 'ok' : 'ko');
+        el.textContent = match ? t('fp.match') : t('fp.mismatch');
+        let text = r.matchesInput ? t('orig.match', { date: fmtDate(r.sealedAt), n: fmtNum(r.lineCount) }) : r.matchesHtml ? t('orig.matchHtml') : r.matchesText ? t('orig.matchText') : t('orig.mismatch');
+        text += ' ' + t('orig.yours', { size: fmtBytes(r.size), hash: short(r.sha256, 16) });
+        if (!match && r.sealedInput) text += ' ' + t('orig.sealed', { file: r.sealedInput, size: fmtBytes(r.sealedInputSize), hash: short(r.sealedInputSha, 16) });
+        $('orig-detail').textContent = text;
+        journalAdd('original', `${r.path} · ${match ? t('fp.match') : t('fp.mismatch')}`, match);
+    } catch (e) { fail(e, t('orig.title')); }
+}
+function renderPreview() {
+    const r = state.line, p = state.preview;
+    const block = $('msg-block');
+    if (!r || !p) { block.hidden = true; return; }
+    block.hidden = false;
+    const pieces = p.pieces || [];
+    $('msg-pieces').innerHTML = pieces.length
+        ? `<div class="muted">${esc(t('msg.pieces'))}</div><ul class="pieces">` + pieces.map((pc, i) => `<li><span class="grow">${esc(pc.Name)}${pc.Inline ? ` <span class="muted">(${esc(t('msg.inline'))})</span>` : ''} · ${esc(fmtBytes(pc.Size))}<span class="advanced-only" style="display:inline"> · <code>${esc(short(pc.SHA256, 16))}</code></span></span><button class="btn btn-secondary" data-piece="${i}">${esc(t('msg.savePiece'))}</button></li>`).join('') + '</ul>'
+        : `<div class="muted">${esc(t('msg.noPieces'))}</div>`;
+    $('msg-pieces').querySelectorAll('[data-piece]').forEach((b) => {
+        b.onclick = async () => {
+            const pc = pieces[Number(b.dataset.piece)];
+            try { const path = await Go().SavePiece(r.msId, pc.SHA256, t('dialog.savePiece'), t('filter.any')); journalAdd('savePiece', path, true); toast(t('result.saved', { path }), { path }); }
+            catch (e) { fail(e, t('journal.a.savePiece')); }
+        };
+    });
+    const order = ['From', 'To', 'Subject', 'Date', 'Message-ID', 'X-MailStone-Id', 'X-MailStone-Campaign'];
+    $('msg-headers').innerHTML = order.filter((k) => p.headers && p.headers[k]).map((k) => `<dt>${esc(k)}</dt><dd>${esc(p.headers[k])}</dd>`).join('');
+    $('msg-text').textContent = p.text + (p.truncated ? '\n\n[' + t('msg.truncated') + ']' : '');
+    $('msg-details').open = false;
+}
+
 async function saveLinePDF() {
     try { const p = await Go().SaveLineDocument(t('dialog.saveLine'), t('filter.pdf')); journalAdd('saveLine', p, true); toast(t('result.saved', { path: p }), { path: p }); }
     catch (e) { fail(e, t('journal.a.saveLine')); }
@@ -612,6 +684,7 @@ async function loadTimeline() {
 function renderAll() {
     if (state.opened) renderOpened();
     if (state.outcome) renderResult();
+    if (state.stats) renderStats();
     if (state.synth) renderSynth();
     if (state.hits) renderHits();
     if (state.line) renderLine();
@@ -661,6 +734,8 @@ async function init() {
     $('export-trees').onclick = exportTrees;
     $('open-guide').onclick = () => Go().OpenGuide().catch((e) => fail(e, t('adv.openGuide')));
     $('token-choose').onclick = checkToken;
+    $('export-notdelivered').onclick = exportNotDelivered;
+    $('orig-choose').onclick = compareOriginal;
     $('export-journal-txt').onclick = () => exportJournal('txt');
     $('export-journal-json').onclick = () => exportJournal('json');
     document.addEventListener('languagechange', renderAll);

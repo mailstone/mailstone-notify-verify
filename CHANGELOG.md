@@ -23,6 +23,13 @@ Première version de recette de l'application de bureau, et reprise de la comman
 - **Export des arbres de la campagne** (JSON) : chaque arbre avec ses feuilles dans l'ordre, sa racine recalculée, son
   jeton et sa transaction.
 - Bouton vers le guide technique écrit dans l'archive ; panneau « Formats de la preuve » dans À propos.
+- **Résultat par destinataire** après la vérification : destinataires, acheminés, non remis, par statut (par domaine en mode
+  avancé), et **export des non remis** au format du fichier de résultat, colonnes du client puis les nôtres : la liste des
+  destinataires à joindre autrement.
+- **Comparer avec votre fichier d'origine** : la copie gardée par le client est comparée à l'empreinte scellée avant le
+  premier envoi ; le fichier scellé est nommé quand elle diffère (adresses corrigées avant l'envoi).
+- **Message tel qu'envoyé** dans la fiche d'un destinataire : en-têtes et texte du message reconstitué, jamais de rendu
+  HTML ; pièces jointes listées et enregistrables sous leur nom d'origine, empreinte vérifiée.
 - **Vérifier un jeton d'horodatage** (mode avancé) : un fichier `.tsr` au choix, autorité, date, empreinte couverte,
   signature, chaîne de confiance, et couverture d'une empreinte attendue, comme dans MailStone Verifier.
 - **Dossier de preuve synthétique pour les tests** (`internal/testbundle`) : lignes `example.test`, messages avec et

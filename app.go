@@ -628,3 +628,90 @@ func (a *App) CheckToken(path, expectedHash string) (*TokenCheck, error) {
 	}
 	return c, nil
 }
+
+// ------------------------------------------- statuses, original, message
+
+// Stats counts the lines of the campaign by status and by domain.
+func (a *App) Stats() (*verify.Stats, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return nil, err
+	}
+	return ws.Stats()
+}
+
+// NotDeliveredSaved is the outcome of SaveNotDelivered.
+type NotDeliveredSaved struct {
+	Path  string `json:"path"`
+	Lines int    `json:"lines"`
+}
+
+// SaveNotDelivered writes the recipients that were not delivered, in the
+// format of the result file, where the operator chooses.
+func (a *App) SaveNotDelivered(title, filterName string) (*NotDeliveredSaved, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return nil, err
+	}
+	name := "non-remis.csv"
+	if c := ws.Summary().Campaign; c != "" {
+		name = verify.Short8(c) + "-non-remis.csv"
+	}
+	path, err := a.saveDialog(title, name, filterName, "*.csv")
+	if err != nil {
+		return nil, err
+	}
+	n, err := ws.WriteNotDelivered(path)
+	if err != nil {
+		return nil, err
+	}
+	return &NotDeliveredSaved{Path: path, Lines: n}, nil
+}
+
+// CompareOriginal asks for a file the customer kept and compares it with
+// what the opening leaf sealed.
+func (a *App) CompareOriginal(title, filterName string) (*verify.OriginalCheck, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return nil, err
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: title, Filters: []runtime.FileFilter{{DisplayName: filterName, Pattern: "*"}}})
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, errCancelled
+	}
+	return ws.CompareOriginal(path)
+}
+
+// MessagePreview returns the headers and the text of the exact message of a line.
+func (a *App) MessagePreview(msID string) (*verify.Preview, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return nil, err
+	}
+	p, err := ws.MessagePreview(a.ctx, msID)
+	if err != nil && err.Error() == "E_NO_MESSAGE" {
+		return nil, errNoMessage
+	}
+	return p, err
+}
+
+// SavePiece writes an attachment of the message of a line under its
+// original name, where the operator chooses.
+func (a *App) SavePiece(msID, sha, title, filterName string) (string, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return "", err
+	}
+	name, data, err := ws.PieceData(a.ctx, msID, sha)
+	if err != nil {
+		return "", err
+	}
+	path, err := a.saveDialog(title, name, filterName, "*")
+	if err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, data, 0o644)
+}

@@ -82,6 +82,15 @@
                         </div>
                         <p class="hint" data-i18n="fp.hint">Collez l'empreinte SHA-256 indiquée dans le courriel de livraison ou le LISEZ-MOI : elle doit être identique à celle de l'archive déposée.</p>
                     </div>
+                    <div class="fingerprint" id="orig-block" hidden>
+                        <label data-i18n="orig.title">Votre fichier d'origine</label>
+                        <p class="hint" data-i18n="orig.hint"></p>
+                        <div class="fingerprint-row">
+                            <button class="btn btn-secondary" id="orig-choose" data-i18n="orig.choose">Comparer avec mon fichier…</button>
+                            <span class="fingerprint-result" id="orig-result"></span>
+                        </div>
+                        <p class="hint" id="orig-detail"></p>
+                    </div>
                     <p class="advanced-only" id="guide-block" hidden><button class="btn btn-ghost" id="open-guide" data-i18n="adv.openGuide">Ouvrir le guide technique de l'archive</button></p>
                     <details class="files" id="opened-files-details">
                         <summary id="opened-files-summary"></summary>
@@ -118,6 +127,16 @@
                     <div class="problems" id="problems" hidden>
                         <h3 data-i18n="result.problems">Écarts constatés</h3>
                         <ul id="problems-list"></ul>
+                    </div>
+                    <div id="stats-block" hidden>
+                        <h3 data-i18n="stats.title">Résultat par destinataire</h3>
+                        <div class="stats-row" id="stats-tiles"></div>
+                        <div class="stats-cols">
+                            <table class="table" id="stats-status"></table>
+                            <table class="table advanced-only" id="stats-domain"></table>
+                        </div>
+                        <p class="hint" data-i18n="stats.exportHint"></p>
+                        <button class="btn btn-secondary" id="export-notdelivered" data-i18n="stats.export">Exporter les non remis (CSV, format du fichier)…</button>
                     </div>
                     <div class="actions">
                         <button class="btn btn-primary" id="save-pv" data-i18n="result.savePV">Enregistrer le procès-verbal (PDF)</button>
@@ -181,6 +200,16 @@
                     <div class="actions">
                         <button class="btn btn-primary" id="save-line-pdf" data-i18n="lines.savePDF">Enregistrer le document de preuve (PDF)</button>
                         <button class="btn btn-secondary" id="save-eml" data-i18n="lines.saveEML">Enregistrer le message exact (.eml)</button>
+                    </div>
+                    <div id="msg-block" hidden>
+                        <h3 data-i18n="msg.title">Message tel qu'envoyé</h3>
+                        <div id="msg-pieces"></div>
+                        <details id="msg-details">
+                            <summary data-i18n="msg.show">Voir le message (texte et en-têtes)</summary>
+                            <p class="hint" data-i18n="msg.hint"></p>
+                            <dl class="facts" id="msg-headers"></dl>
+                            <pre class="msg-text" id="msg-text"></pre>
+                        </details>
                     </div>
                     <div class="advanced-only">
                         <h3 data-i18n="adv.dossier">Dossier technique du destinataire</h3>
