@@ -73,6 +73,36 @@ func Path(leaves []string, i int) ([]Sibling, error) {
 	return path, nil
 }
 
+// Nodes returns the hashes met on the way from leaf i to the root: the leaf
+// first, then the parent at each level, the root last (len(Path)+1 hashes).
+// With Path, they let a reader redo each step by hand or draw the way.
+func Nodes(leaves []string, i int) ([]string, error) {
+	level, err := decodeAll(leaves)
+	if err != nil {
+		return nil, err
+	}
+	if i < 0 || i >= len(level) {
+		return nil, errors.New("merklev: index out of range")
+	}
+	nodes := []string{hex.EncodeToString(level[i])}
+	for len(level) > 1 {
+		next := make([][]byte, 0, (len(level)+1)/2)
+		for k := 0; k < len(level); k += 2 {
+			l := level[k]
+			r := l
+			if k+1 < len(level) {
+				r = level[k+1]
+			}
+			s := sha256.Sum256(append(append([]byte{}, l...), r...))
+			next = append(next, s[:])
+		}
+		level = next
+		i /= 2
+		nodes = append(nodes, hex.EncodeToString(level[i]))
+	}
+	return nodes, nil
+}
+
 // Verify walks a path from a leaf and compares with root.
 func Verify(leaf string, path []Sibling, root string) bool {
 	cur, err := hex.DecodeString(leaf)

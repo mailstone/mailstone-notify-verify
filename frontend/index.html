@@ -42,6 +42,10 @@
             <button class="tab" data-view="lines" disabled><span data-i18n="tabs.lines">Destinataires</span></button>
             <button class="tab" data-view="timeline" disabled><span data-i18n="tabs.timeline">Chronologie</span></button>
             <button class="tab" data-view="journal"><span data-i18n="tabs.journal">Journal</span></button>
+            <button class="tabs-tool" id="checksum-btn" data-i18n-title="checksum.hint" title="">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16.01" y2="15"/><line x1="8" y1="19" x2="16" y2="19"/></svg>
+                <span data-i18n="checksum.button">Calcul d'empreinte</span>
+            </button>
         </nav>
 
         <main class="content">
@@ -133,6 +137,7 @@
                         <button class="btn btn-primary" id="save-pv" data-i18n="result.savePV">Enregistrer le procès-verbal (PDF)</button>
                         <button class="btn btn-secondary" id="goto-lines" data-i18n="result.gotoLines">Vérifier un destinataire</button>
                         <button class="btn btn-secondary" id="goto-timeline" data-i18n="result.gotoTimeline">Voir la chronologie</button>
+                        <button class="btn btn-secondary" id="print-result" data-i18n="print.button" data-i18n-title="print.hint" title="">Imprimer</button>
                     </div>
                     <div class="next-step" id="synth-next" hidden>
                         <p data-i18n="synth.next">Pour vérifier un destinataire ou voir la chronologie, il faut l'archive de preuve (…-preuve.zip), qui contient ce que la synthèse résume.</p>
@@ -200,6 +205,7 @@
                     <div class="actions">
                         <button class="btn btn-primary" id="save-line-pdf" data-i18n="lines.savePDF">Enregistrer le document de preuve (PDF)</button>
                         <button class="btn btn-secondary" id="save-eml" data-i18n="lines.saveEML">Enregistrer le message exact (.eml)</button>
+                        <button class="btn btn-secondary" id="print-line" data-i18n="print.button" data-i18n-title="print.hint" title="">Imprimer</button>
                     </div>
                     <div id="msg-block" hidden>
                         <h3 data-i18n="msg.title">Message tel qu'envoyé</h3>
@@ -258,6 +264,9 @@
 
         <div class="toast" id="toast" hidden></div>
     </div>
+
+    <!-- Printout: filled by printSheet, the only thing the print style keeps -->
+    <div id="print-area" aria-hidden="true"></div>
 
     <!-- Modal -->
     <div class="modal-backdrop" id="modal" hidden>

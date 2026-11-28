@@ -93,8 +93,12 @@ type Leaf struct {
 	HashOK    bool // the leaf recomputed from the facts equals Hash
 	Tree      string
 	Index     int
+	LeafCount int
 	Root      string
 	Path      []merklev.Sibling
+	// Nodes are the hashes met from the leaf to the root (the leaf first,
+	// the root last): with Path, enough to redo or draw every step.
+	Nodes     []string
 	PathOK    bool
 	TSATime   string
 	TSASign   string

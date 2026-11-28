@@ -160,7 +160,8 @@ func (w *Workspace) checkLeaf(ctx context.Context, res *LineResult, used map[str
 	}
 	root, _ := merklev.Root(all)
 	path, _ := merklev.Path(all, l.Index)
-	l.Path, l.Root = path, t.Root
+	l.Path, l.Root, l.LeafCount = path, t.Root, len(all)
+	l.Nodes, _ = merklev.Nodes(all, l.Index)
 	l.PathOK = root == t.Root && merklev.Verify(hash, path, t.Root)
 	res.say("  arbre       %s index %d · racine %s · chemin %d frères %s", tree, l.Index, t.Root, len(path), mark(l.PathOK))
 	res.OK = res.OK && l.PathOK

@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SOURCE_URL = 'https://github.com/mailstone/mailstone-notify-verify';
 
-const state = { info: null, settings: {}, opened: null, outcome: null, synth: null, line: null, dossier: null, preview: null, stats: null, hits: null, timeline: null, busy: false, view: 'verify' };
+const state = { info: null, settings: {}, opened: null, outcome: null, synth: null, line: null, dossier: null, preview: null, stats: null, hits: null, timeline: null, busy: false, view: 'verify', checksum: { tape: [], expected: '' }, checksumOpen: false };
 const journal = [];
 let logLines = [];
 
@@ -134,7 +134,7 @@ function openModal(title, html) {
     $('modal-body').innerHTML = html;
     $('modal').hidden = false;
 }
-function closeModal() { $('modal').hidden = true; }
+function closeModal() { $('modal').hidden = true; state.checksumOpen = false; }
 
 // ------------------------------------------------------------- settings
 
@@ -211,6 +211,7 @@ async function openPath(path) {
 function resetOpen() {
     state.opened = null; state.outcome = null; state.synth = null; state.line = null; state.hits = null; state.timeline = null;
     $('card-open').hidden = false; $('card-opened').hidden = true; $('card-verify').hidden = true; $('card-result').hidden = true;
+    $('tokens-check').disabled = true;
     enableProofTabs(false);
     setStep(1);
     showView('verify');
@@ -253,6 +254,7 @@ function renderOpened() {
     $('opened-files-details').open = document.body.classList.contains('advanced');
     $('verify-btn').textContent = isProof ? t('verify.bundle') : t('verify.synthesis');
     $('stellar-check').hidden = !isProof;
+    $('tokens-check').disabled = !isProof;
     enableProofTabs(isProof);
     setStep(state.outcome || state.synth ? 3 : 2);
 }
@@ -307,8 +309,10 @@ function verdictBand(prefix, ok, title, text) {
     $(prefix + '-title').textContent = title;
     $(prefix + '-text').textContent = text;
 }
-function checkItem(ok, title, text, adv) {
-    return `<li class="${ok === true ? 'ok' : ok === false ? 'ko' : 'neutral'}"><span class="mark">${ok === true ? '✓' : ok === false ? '✗' : '–'}</span><div><div class="check-title">${esc(title)}</div><div class="check-text">${esc(text)}</div>${adv ? `<div class="check-adv advanced-only">${adv}</div>` : ''}</div></li>`;
+// checkItem is one line of a verdict: adv is shown in the advanced mode
+// only, extra in both.
+function checkItem(ok, title, text, adv, extra) {
+    return `<li class="${ok === true ? 'ok' : ok === false ? 'ko' : 'neutral'}"><span class="mark">${ok === true ? '✓' : ok === false ? '✗' : '–'}</span><div><div class="check-title">${esc(title)}</div><div class="check-text">${esc(text)}</div>${adv ? `<div class="check-adv advanced-only">${adv}</div>` : ''}${extra || ''}</div></li>`;
 }
 
 function renderResult() {
@@ -466,7 +470,7 @@ function renderLine() {
     else if (!m.Provided) items.push(checkItem(null, t('line.message.title'), t('line.message.notProvided'), `<code>${esc(m.Expected)}</code>`));
     else items.push(checkItem(m.OK, t('line.message.title'), m.OK ? t('line.message.ok', { size: fmtBytes(m.Size) }) : t('line.message.ko') + ' ' + (m.Problems || []).join(' · '), `<code>${esc(m.SHA256)}</code>` + ((m.Pieces || []).length ? '<br>' + m.Pieces.map((p) => esc(p.Name) + ' (' + fmtBytes(p.Size) + ')').join(', ') : '')));
     const stellarAsked = !!(state.settings && state.settings.stellar);
-    (r.leaves || []).forEach((l) => {
+    (r.leaves || []).forEach((l, k) => {
         const kind = leafKind(l.Title);
         const f = l.Facts || {};
         const ok = !!(l.HashOK && l.PathOK && l.TSAOK && (!stellarAsked || !l.Stellar || (l.StellarOK || '').startsWith('confirm')));
@@ -476,9 +480,11 @@ function renderLine() {
         else text = t('line.delivery.text', { status: statusLabel(f.delivery_status) + (f.smtp_code ? ' (' + f.smtp_code + ')' : ''), date: fmtDate(f.delivered_at) });
         if (!ok) text += ' ' + t('line.leaf.ko');
         const adv = `${esc(t('leaf.tree'))} ${esc(l.Tree)} · ${esc(t('leaf.index'))} ${l.Index} · ${esc(t('leaf.tsa'))} ${esc(l.TSATime || '—')} · ${esc(t('leaf.serial'))} ${esc(l.TSASerial || '—')}`;
-        items.push(checkItem(ok, t('line.' + kind + '.title'), text, adv));
+        const tree = (l.Nodes || []).length > 1 ? `<details class="tree-details"><summary>${esc(t('tree.show'))}</summary><div class="tree-view" data-leaf="${k}"></div></details>` : '';
+        items.push(checkItem(ok, t('line.' + kind + '.title'), text, adv, tree));
     });
     $('line-checks').innerHTML = items.join('');
+    $('line-checks').querySelectorAll('.tree-view').forEach((el) => { el.innerHTML = drawTree(r.leaves[Number(el.dataset.leaf)]); });
     $('save-eml').disabled = !(m.Provided && m.Composed && m.OK);
     renderDossier();
     renderPreview();
@@ -487,6 +493,45 @@ function renderLine() {
     $('line-trace').textContent = (r.trace || []).join('\n');
     $('line-command').textContent = r.command || '';
 }
+// drawTree draws the way from the leaf of a fact to the root of its tree:
+// at each level the node on the way and its neighbour, the neighbour's
+// subtree folded with its leaf count; the root, which the token
+// timestamps, at the top. Root and leaf hashes are the ones of the dossier.
+function drawTree(l) {
+    const nodes = l.Nodes || [], path = l.Path || [], n = l.LeafCount || 0, idx = l.Index || 0;
+    const L = path.length;
+    if (!L || nodes.length !== L + 1) return '';
+    const W = 560, BW = 196, BH = 34, LH = 66, GAP = 36, cx = W / 2;
+    const yOf = (k) => 10 + (L - k) * LH;
+    const xs = [];
+    for (let k = 0; k < L; k++) {
+        const nodeLeft = path[k].position === 'RIGHT'; // the sibling is on the right: this node is the left child
+        xs[k] = { node: nodeLeft ? cx - BW / 2 - GAP / 2 : cx + BW / 2 + GAP / 2, sib: nodeLeft ? cx + BW / 2 + GAP / 2 : cx - BW / 2 - GAP / 2 };
+    }
+    xs[L] = { node: cx };
+    const box = (x, y, cls, l1, l2) => `<g class="${cls}"><rect x="${x - BW / 2}" y="${y}" width="${BW}" height="${BH}" rx="5"/><text x="${x}" y="${y + 14}">${esc(l1)}</text><text class="t2" x="${x}" y="${y + 27}">${esc(l2)}</text></g>`;
+    let out = '';
+    for (let k = L - 1; k >= 0; k--) {
+        const y = yOf(k), yParent = yOf(k + 1) + BH, xParent = xs[k + 1].node;
+        const span = 2 ** k, sibIdx = Math.floor(idx / span) ^ 1;
+        const count = Math.max(0, Math.min((sibIdx + 1) * span, n) - sibIdx * span);
+        const dup = count === 0;
+        out += `<path class="tl main" d="M${xs[k].node},${y} L${xParent},${yParent}"/>`;
+        out += `<path class="tl${dup ? ' dashed' : ''}" d="M${xs[k].sib},${y} L${xParent},${yParent}"/>`;
+        let s1, cls = 'tn-sib';
+        if (dup) { s1 = t('tree.dup'); cls += ' dup'; }
+        else if (k === 0 && sibIdx === 0) { s1 = t('tree.linkLeaf'); cls += ' link'; }
+        else if (k === 0) s1 = t('tree.leafOther', { i: sibIdx });
+        else s1 = t('tree.subtree', { n: fmtNum(count) });
+        out += box(xs[k].sib, y, cls, s1, short(path[k].hash, 24));
+        out += box(xs[k].node, y, 'tn-path', k === 0 ? t('tree.leafYou', { i: idx }) : t('tree.node', { level: k }), short(nodes[k], 24));
+    }
+    out += box(cx, yOf(L), 'tn-root', t('tree.root'), short(nodes[L], 24));
+    const legend = t('tree.legend', { i: fmtNum(idx), n: fmtNum(n), levels: fmtNum(L) });
+    const H = yOf(0) + BH + 10;
+    return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(legend)}">${out}</svg><p class="hint">${esc(legend)}</p>`;
+}
+
 function leafBlockFallback(l) {
     return `
         <div class="leaf"><h4>${esc(l.Title)}</h4><dl>
@@ -673,6 +718,114 @@ async function saveEML() {
     catch (e) { fail(e, t('journal.a.saveEML')); }
 }
 
+// ------------------------------------------------------------------ print
+//
+// The verdict of the campaign and the card of a recipient print as shown:
+// what the page displays is copied into #print-area, the only thing the
+// print style keeps, under a header that names the deliverable, then the
+// print dialog of the system opens. The procès-verbal PDF remains the
+// document that counts; the printout says so.
+
+const PRINT_KEEP = 120000; // ms: the dialog may still read the page once window.print() has returned
+let printTimer = null;
+
+function printClone(id) {
+    const src = $(id);
+    if (!src || src.hidden) return '';
+    const c = src.cloneNode(true);
+    c.removeAttribute('id');
+    c.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+    return c.outerHTML;
+}
+function printHeader(title) {
+    const i = state.info || {}, o = state.opened || {}, s = o.summary || {};
+    const rows = [[t('print.deliverable'), esc(o.path || '')]];
+    if (s.Campaign) rows.push([t('opened.campaign'), esc(s.Campaign)]);
+    if (o.isZip) rows.push([t('print.archiveHash'), `<span class="mono">${esc(o.zipSha256)}</span>`]);
+    rows.push([t('print.printed'), esc(t('print.printedAt', { date: fmtDate(new Date().toISOString()), version: i.version || '' }))]);
+    return `<div class="print-brand">MailStone Notify Verify</div><h1>${esc(title)}</h1><table class="print-kv">${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v}</td></tr>`).join('')}</table>`;
+}
+function printSheet(kind) {
+    const area = $('print-area');
+    let html = '';
+    if (kind === 'line' && state.line) {
+        const r = state.line, row = r.row || {};
+        const tech = (r.leaves || []).map((l) => `<tr><td>${esc(t('adv.leaf.' + leafKind(l.Title)))}</td><td class="mono">${esc(short(l.Hash, 24))}</td><td>${esc(l.Tree)} · ${l.Index}</td><td class="mono">${esc(short(l.Root, 24))}</td><td>${esc(l.TSATime || '—')}<br>${esc(l.TSASerial || '')}</td></tr>`).join('');
+        html = printHeader(t('print.title.line')) + `<h2>${esc(r.msId)}${row.recipient_email ? ' · ' + esc(row.recipient_email) : ''}</h2>` + printClone('line-verdict') + printClone('line-checks') +
+            `<h2>${esc(t('print.technical'))}</h2><table class="print-tech"><thead><tr><th>${esc(t('common.leaf'))}</th><th>${esc(t('leaf.hash'))}</th><th>${esc(t('leaf.tree'))} · ${esc(t('leaf.index'))}</th><th>${esc(t('leaf.root'))}</th><th>${esc(t('leaf.tsa'))}</th></tr></thead><tbody>${tech}</tbody></table>`;
+    } else if (state.outcome || state.synth) {
+        html = printHeader(state.outcome ? t('print.title.bundle') : t('print.title.synth')) + printClone('verdict') + printClone('checks') + printClone('problems') +
+            (state.stats && !$('stats-block').hidden ? `<h2>${esc(t('stats.title'))}</h2>` + printClone('stats-tiles') + printClone('stats-status') : '');
+    } else {
+        toast(errorText('E_NO_RESULT'), { error: true });
+        return;
+    }
+    clearTimeout(printTimer);
+    area.innerHTML = `<div class="print-sheet">${html}<p class="print-note">${esc(t('print.note'))}</p></div>`;
+    journalAdd('print', kind === 'line' ? t('print.title.line') + ' · ' + state.line.msId : t('print.title.bundle'), true);
+    // Let the page settle before the dialog freezes the window.
+    requestAnimationFrame(() => setTimeout(() => {
+        window.print();
+        printTimer = setTimeout(() => { area.replaceChildren(); }, PRINT_KEEP);
+    }, 50));
+}
+
+// --------------------------------------------------------------- checksum
+//
+// A small calculator: the SHA-256 of any file, computed here, to compare
+// with a fingerprint the application or a message shows, without leaving
+// the window. The tape keeps the files hashed while the window is open.
+
+const normHex = (v) => String(v || '').toLowerCase().replace(/[^0-9a-f]/g, '');
+
+function openChecksum() {
+    openModal(t('checksum.title'), `
+        <p class="hint">${esc(t('checksum.hint'))}</p>
+        <div class="form-row"><label for="ck-expected">${esc(t('checksum.expected'))}</label><input type="text" id="ck-expected" value="${esc(state.checksum.expected)}" placeholder="${esc(t('fp.placeholder'))}" spellcheck="false" autocomplete="off"></div>
+        <div class="actions" style="margin-top:0"><button class="btn btn-primary" id="ck-choose">${esc(t('checksum.choose'))}</button><button class="btn btn-secondary" id="ck-clear">${esc(t('checksum.clear'))}</button></div>
+        <div class="form-row" style="margin-top:14px"><label for="ck-text">${esc(t('checksum.text'))}</label><textarea id="ck-text" class="ck-text" rows="4" spellcheck="false" placeholder="${esc(t('checksum.textPlaceholder'))}"></textarea>
+            <div class="ck-text-row"><label class="check"><input type="checkbox" id="ck-trim" checked> <span>${esc(t('checksum.trim'))}</span></label><button class="btn btn-secondary" id="ck-hash-text">${esc(t('checksum.hashText'))}</button></div>
+            <p class="hint">${esc(t('checksum.textHint'))}</p></div>
+        <ul class="tape" id="ck-tape"></ul>`);
+    state.checksumOpen = true;
+    $('ck-choose').onclick = async () => { try { const p = await Go().ChooseFile(t('checksum.dialog'), t('filter.any'), '*'); if (p) await hashInto(p); } catch (e) { fail(e, t('checksum.title')); } };
+    $('ck-clear').onclick = () => { state.checksum.tape = []; renderTape(); };
+    $('ck-hash-text').onclick = async () => {
+        let text = $('ck-text').value;
+        if ($('ck-trim').checked) text = text.replace(/[\r\n]+$/, '');
+        if (!text) return;
+        try {
+            const d = await Go().HashText(text);
+            const preview = text.split(/\r?\n/)[0];
+            tapeAdd({ path: t('checksum.textEntry', { chars: fmtNum(text.length) }) + ' · ' + short(preview, 48), size: d.size, sha256: d.sha256 });
+        } catch (e) { fail(e, t('checksum.title')); }
+    };
+    $('ck-expected').oninput = () => { state.checksum.expected = $('ck-expected').value; renderTape(); };
+    renderTape();
+}
+async function hashInto(path) {
+    const d = await Go().HashFile(path);
+    tapeAdd({ path: d.path, size: d.size, sha256: d.sha256 });
+}
+// tapeAdd puts a computed fingerprint at the top of the tape and in the journal.
+function tapeAdd(entry) {
+    state.checksum.tape.unshift(entry);
+    if (state.checksum.tape.length > 50) state.checksum.tape.length = 50;
+    const exp = normHex(state.checksum.expected);
+    const compared = exp.length === 64;
+    journalAdd('hash', `${entry.path} · ${short(entry.sha256, 16)}${compared ? ' · ' + (exp === entry.sha256 ? t('checksum.same') : t('checksum.diff')) : ''}`, !compared || exp === entry.sha256);
+    renderTape();
+}
+function renderTape() {
+    const el = $('ck-tape');
+    if (!el) return;
+    const exp = normHex(state.checksum.expected);
+    const tape = state.checksum.tape;
+    el.innerHTML = tape.length ? tape.map((e, i) => `<li><div class="tape-name">${esc(e.path)} <span class="muted">· ${esc(fmtBytes(e.size))}</span></div><div class="sha">${esc(e.sha256)}</div><div class="tape-row"><span>${exp.length === 64 ? (exp === e.sha256 ? `<span class="same">✓ ${esc(t('checksum.same'))}</span>` : `<span class="diff">✗ ${esc(t('checksum.diff'))}</span>`) : ''}</span><button class="btn btn-secondary" data-copy-sha="${i}">${esc(t('checksum.copy'))}</button></div></li>`).join('')
+        : `<li class="muted">${esc(t('checksum.empty'))}</li>`;
+    el.querySelectorAll('[data-copy-sha]').forEach((b) => { b.onclick = () => copyText(tape[Number(b.dataset.copySha)].sha256); });
+}
+
 // --------------------------------------------------------------- timeline
 
 async function loadTimeline() {
@@ -722,9 +875,17 @@ async function init() {
     $('advanced-toggle').onchange = async () => { state.settings.advanced = $('advanced-toggle').checked; setAdvanced(state.settings.advanced); renderAll(); await saveSettings(); };
     $('settings-btn').onclick = openSettings;
     $('about-btn').onclick = openAbout;
+    $('checksum-btn').onclick = openChecksum;
     $('modal-close').onclick = closeModal;
     $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) closeModal(); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeModal();
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+            e.preventDefault();
+            printSheet(state.view === 'lines' && !$('card-line').hidden ? 'line' : 'result');
+        }
+    });
+    $('tokens-check').disabled = true;
     document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => showView(b.dataset.view); });
     // The steps show where the reader is; clicking one goes to its card.
     const gotoStep = (n) => {
@@ -754,6 +915,8 @@ async function init() {
     $('search-input').onkeydown = (e) => { if (e.key === 'Enter') doSearch(); };
     $('save-line-pdf').onclick = saveLinePDF;
     $('save-eml').onclick = saveEML;
+    $('print-result').onclick = () => printSheet('result');
+    $('print-line').onclick = () => printSheet('line');
     $('copy-dossier').onclick = () => { if (state.dossier) copyText(JSON.stringify(state.dossier, null, 2)); };
     $('save-dossier').onclick = saveDossier;
     $('export-trees').onclick = exportTrees;
@@ -768,7 +931,15 @@ async function init() {
     // Drops: the web view must not navigate to the file; Go receives the paths.
     if (window.runtime) {
         try { window.runtime.OnFileDrop(() => {}, false); } catch (e) { /* older runtime */ }
-        window.runtime.EventsOn('dropped', (paths) => { if (paths && paths.length) openPath(paths[0]); });
+        window.runtime.EventsOn('dropped', async (paths) => {
+            if (!paths || !paths.length) return;
+            // With the checksum window open, a dropped file is hashed, not opened.
+            if (state.checksumOpen) {
+                for (const p of paths) { try { await hashInto(p); } catch (e) { fail(e, t('checksum.title')); } }
+                return;
+            }
+            openPath(paths[0]);
+        });
         window.runtime.EventsOn('log', (m) => { logLines.push(m); const el = $('verify-log'); el.textContent = logLines.slice(-400).join('\n'); el.scrollTop = el.scrollHeight; if (document.body.classList.contains('advanced')) el.hidden = false; });
     }
     const dz = $('dropzone');

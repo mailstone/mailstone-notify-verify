@@ -152,6 +152,14 @@ type FileDigest struct {
 // with the fingerprint announced by another channel).
 func (a *App) HashFile(path string) (*FileDigest, error) { return hashFile(path) }
 
+// HashText computes the SHA-256 of a text, over its UTF-8 bytes exactly as
+// given: the hashed text of a leaf pasted from the technical dossier must
+// give the leaf's hash back. Size is the number of bytes hashed.
+func (a *App) HashText(text string) *FileDigest {
+	sum := sha256.Sum256([]byte(text))
+	return &FileDigest{Size: int64(len(text)), SHA256: hex.EncodeToString(sum[:])}
+}
+
 func hashFile(path string) (*FileDigest, error) {
 	f, err := os.Open(path)
 	if err != nil {

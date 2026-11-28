@@ -20,6 +20,16 @@ Première version de recette de l'application de bureau, et reprise de la comman
   de chaque étape, clôture) ; les lignes **corrigées** par un événement postérieur sont comptées. Le procès-verbal les
   consigne, ainsi que l'**empreinte SHA-256 de l'exécutable** qui a vérifié, et dit que le certificat de cachet n'est pas
   vérifié jusqu'à une autorité. « À propos » liste ce que l'outil ne vérifie pas.
+- **Arbre d'un fait dessiné** dans la fiche du destinataire (« Voir l'arbre de ce fait ») : le chemin de la feuille à la
+  racine horodatée, les voisins et les sous-arbres repliés avec leur nombre de feuilles, en mots simples ; les empreintes
+  intermédiaires (`nodes`) sont aussi dans le dossier technique JSON.
+- **Impression** du verdict de la campagne et de la fiche d'un destinataire (bouton « Imprimer », Ctrl P) : l'écran tel
+  qu'affiché sous un en-tête qui nomme le dossier et l'empreinte de l'archive, avec la mention que le procès-verbal
+  PDF fait foi.
+- **Calcul d'empreinte** (bouton sur la ligne des onglets) : une petite fenêtre qui calcule le SHA-256 de n'importe quel
+  fichier, choisi ou déposé, le compare à une empreinte attendue et garde la liste des fichiers calculés ; pour
+  contrôler sans quitter l'application les empreintes qu'elle affiche ou qu'un courriel annonce.
+- Le bouton « Vérifier les jetons de l'archive » est grisé tant qu'aucune archive de preuve n'est ouverte.
 - L'archive zip est acceptée telle quelle (`<dir|zip>`) et **lue en place, sans extraction** sur le disque, par la
   commande comme par l'application ; l'empreinte SHA-256 de l'archive est consignée dans les documents. La commande
   vérifie aussi ce que la synthèse prouve seule (cachet du rapport et fichiers nommés).

@@ -142,6 +142,7 @@ type LeafDossier struct {
 	Root           string            `json:"root"`
 	RootRecomputed string            `json:"rootRecomputed"`
 	Path           []merklev.Sibling `json:"path"`
+	Nodes          []string          `json:"nodes"` // the hashes met from the leaf to the root, the leaf first
 	PathOK         bool              `json:"pathOk"`
 	Link           *LinkDossier      `json:"link,omitempty"`
 	Token          *TokenDossier     `json:"token,omitempty"`
@@ -251,6 +252,7 @@ func (w *Workspace) leafDossier(ctx context.Context, msID, kind, prefix string, 
 	l.LeafCount = len(all)
 	l.RootRecomputed, _ = merklev.Root(all)
 	l.Path, _ = merklev.Path(all, l.Index)
+	l.Nodes, _ = merklev.Nodes(all, l.Index)
 	l.PathOK = l.RootRecomputed == t.Root && merklev.Verify(hash, l.Path, t.Root)
 	if t.Stage == "emission" || t.Stage == "delivery" {
 		prev := b.Trees[t.PrevTree]
