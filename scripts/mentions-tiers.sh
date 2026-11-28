@@ -9,7 +9,7 @@
 #
 # La liste des modules est celle des paquets réellement compilés pour chaque
 # plateforme livrée (`go list -deps ./cmd/msn-verify`, cgo inactif comme dans
-# ci/Jenkinsfile.notify) : un module présent dans go.mod mais jamais compilé
+# la chaîne de livraison) : un module présent dans go.mod mais jamais compilé
 # n'est pas distribué. Échoue si un module n'a pas de fichier de licence
 # reconnu, ou s'il est sous une licence copyleft forte (GPL, LGPL, AGPL) : c'est
 # le contrôle de la mesure A.5.32 (INV-LIC-001 §5.2) pour cet outil.
@@ -25,7 +25,7 @@ VERIFIER=0
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 
 echo "== Modules compilés (Linux, macOS, Windows)" >&2
-# Mêmes cibles et cgo inactif comme dans l'étape « msn-verify binaries » de ci/Jenkinsfile.notify.
+# Mêmes cibles et cgo inactif que la chaîne de livraison.
 for cible in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
   CGO_ENABLED=0 GOOS=${cible%/*} GOARCH=${cible#*/} GOFLAGS="-mod=mod -buildvcs=false" go list -deps \
     -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{if .Replace}}local{{else}}proxy{{end}}{{end}}{{end}}' ./cmd/msn-verify \
@@ -98,10 +98,11 @@ done < "$T/mods"
 
 Fichier généré par `scripts/mentions-tiers.sh` : ne pas l'éditer à la main.
 
-msn-verify, l'outil de vérification des preuves de MailStone Notify, est la
-propriété de MailStone. Il intègre les composants de tiers ci-dessous, chacun
-sous sa propre licence, que la présente notice ne restreint en rien. Ce fichier
-est livré avec les exécutables, à côté de `SHA256SUMS`.
+msn-verify, l'outil de vérification des preuves de MailStone Notify, est
+publié par MailStone sous licence MIT (fichier `LICENSE` du dépôt). Il intègre
+les composants de tiers ci-dessous, chacun sous sa propre licence, que la
+présente notice ne restreint en rien. Ce fichier est livré avec les
+exécutables, à côté de `SHA256SUMS`.
 
 ## Modules Go
 

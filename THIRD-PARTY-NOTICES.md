@@ -2,10 +2,11 @@
 
 Fichier généré par `scripts/mentions-tiers.sh` : ne pas l'éditer à la main.
 
-msn-verify, l'outil de vérification des preuves de MailStone Notify, est la
-propriété de MailStone. Il intègre les composants de tiers ci-dessous, chacun
-sous sa propre licence, que la présente notice ne restreint en rien. Ce fichier
-est livré avec les exécutables, à côté de `SHA256SUMS`.
+msn-verify, l'outil de vérification des preuves de MailStone Notify, est
+publié par MailStone sous licence MIT (fichier `LICENSE` du dépôt). Il intègre
+les composants de tiers ci-dessous, chacun sous sa propre licence, que la
+présente notice ne restreint en rien. Ce fichier est livré avec les
+exécutables, à côté de `SHA256SUMS`.
 
 ## Modules Go
 
