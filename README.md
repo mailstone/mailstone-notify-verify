@@ -1,28 +1,187 @@
-# msn-verify
+<p align="center">
+  <img src="docs/assets/mailstone-logo.png" alt="MailStone" width="120" />
+</p>
 
-Verifies a MailStone Notify deliverable without MailStone. Independent code on purpose: it re-implements the published message, leaf and tree formats from their description and shares nothing with `msn`.
+# MailStone Notify Verify
+
+![Licence](https://img.shields.io/badge/licence-MIT-green)
+![Go](https://img.shields.io/badge/go-1.26+-00ADD8?logo=go)
+
+Vérifie, **sans MailStone**, le dossier de preuve d'une campagne MailStone Notify (notifications et avis envoyés par courriel). · Verifies a MailStone Notify campaign proof **without MailStone**. [English below](#english).
+
+---
+
+## Français
+
+### Ce que c'est
+
+Quand une campagne MailStone Notify est clôturée, son destinataire reçoit un dossier de preuve : chaque message tel qu'il a été remis au relais, les faits de son émission et de son acheminement, leurs empreintes, les arbres de Merkle qui les regroupent, les jetons d'horodatage RFC 3161 d'une autorité qualifiée et les transactions Stellar qui ancrent chaque racine. Cet outil refait toute la preuve à partir de ce dossier.
+
+Il est **indépendant par construction** : il réimplémente les formats publiés (message, feuille, arbre, archive) à partir de leur description et ne partage aucun code avec le service qui a envoyé la campagne. Il travaille **hors ligne** ; le seul accès réseau possible, la consultation de la blockchain Stellar, n'a lieu que si vous le demandez (`--stellar`). Rien ne sort de votre poste.
+
+Il existe en ligne de commande, `msn-verify`, décrite ici. Une application de bureau, **MailStone Notify Verify** (`msn-verify-desktop`), est en préparation sur le même moteur : Windows, macOS et Linux, glisser-déposer de l'archive, verdict à l'écran, mêmes documents.
+
+### Ce que vous avez reçu
+
+À la clôture, MailStone Notify remet deux archives, nommées d'après l'identifiant de la campagne :
+
+| Archive | Pour qui | Contenu |
+|---|---|---|
+| `<campagne>-synthese.zip` | la personne qui décide | `LISEZ-MOI.pdf`, `rapport.pdf` (rapport de campagne **cacheté électroniquement** par MailStone), `resultat.csv` (votre fichier d'origine, complété du statut de chaque ligne) |
+| `<campagne>-preuve.zip` | la personne qui vérifie | tout ce qu'il faut pour refaire la preuve : `preuve.csv`, `trees.csv`, `tsa/*.tsr`, `opening.json`, `closing.json`, `rapport.pdf`, `resultat.csv`, `messages/`, `pieces/`, `recu/`, `GUIDE-TECHNIQUE.md` |
+
+Le fichier `GUIDE-TECHNIQUE.md`, écrit dans chaque archive de preuve, décrit la même vérification pas à pas, y compris sans cet outil.
+
+### Installer
+
+Un seul fichier exécutable par système, sans installation ni dépendance : Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Les exécutables sont publiés dans les [releases](../../releases) de ce dépôt avec leurs empreintes `SHA256SUMS` ; en attendant la première release, construisez-les depuis les sources :
 
 ```
-msn-verify bundle <dir|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf] [--workdir DIR]
-msn-verify line <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out proof.pdf] [--workdir DIR]
+go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
+```
+
+### Utiliser
+
+```
+msn-verify bundle <dossier|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf] [--workdir DIR]
+msn-verify line   <dossier|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out preuve.pdf] [--workdir DIR]
 msn-verify version
 ```
 
-`<dir|zip>` is the proof archive (`<campaign>-preuve.zip`), given as the archive itself or as the folder it was unzipped into. An archive is unzipped first, into a folder of the same name next to it (or in `--workdir`); an entry that would land outside that folder, a symbolic link, or an archive whose announced size exceeds the cap is refused. Given the summary handed to the decision maker (`<campaign>-synthese.zip`), `bundle` checks what the summary can prove on its own, the electronic seal of `rapport.pdf` and the files it names, and says that the proof itself needs the proof archive. It holds the bundle and the messages (`messages/`, `pieces/`, `recu/`); `--messages DIR` reads them from elsewhere. With them, the customer redoes the proof from the message itself: every message is rebuilt (attachment bodies put back from `pieces/`, base64 on 76 columns, CRLF), its SHA-256 compared with `message_hash`, its recipient, identifiers and attachments with the row; `recu/` and `pieces.csv` are compared with the opening leaf. Without them (a bundle delivered before the messages were), `message_hash` is taken as the proof file states it, and the output says so.
+`<dossier|zip>` est l'archive de preuve, donnée telle quelle ou déjà décompressée. Une archive est d'abord décompressée dans un dossier du même nom, à côté d'elle ou dans `--workdir` ; une entrée qui sortirait de ce dossier, un lien symbolique ou une archive dont la taille annoncée dépasse le plafond sont refusés.
 
-Every run writes a PDF in the current directory, `msn-verify-<id>-<date>.pdf` unless `--out` names it: the procès-verbal of a bundle (verdict, execution facts, per-tree results, SHA-256 of every file of the directory) or the proof document of a line. Without `--horizon`, the network named in `trees.csv` picks the Horizon server (public or testnet).
+**Vérifier toute la campagne** :
 
-`bundle` recomputes every leaf of `preuve.csv`, rebuilds every tree of `trees.csv` (with the link leaf at index 0 and the chain to the previous token), opens every `.tsr` (CMS signature, RSASSA-PSS included; timeStamping EKU; messageImprint = root), checks `opening.json` and `closing.json` (including the hashes of the delivered files), and with `--stellar` confirms each transaction's memo on Horizon. Exit code 0 when everything is consistent, 1 otherwise.
+```
+msn-verify bundle 3f2a9c1e-…-preuve.zip --stellar
+```
 
-`line` does the same for one recipient and writes its proof document (message, facts, leaves, Merkle paths, tokens, transactions, execution facts) and, when the messages are at hand, the exact message (`msn-verify-<ms_id>-<date>.eml`, or `--eml`). A rebuilt message that does not match `message_hash` is never written out.
+`bundle` recalcule chaque feuille de `preuve.csv`, reconstruit chaque arbre de `trees.csv` (feuille de chaînage à l'index 0, chaîne vers le jeton précédent), ouvre chaque jeton `.tsr` (signature CMS, RSASSA-PSS compris ; usage timeStamping ; empreinte signée = racine ; chaîne jusqu'à une autorité reconnue), contrôle `opening.json` et `closing.json` (dont les empreintes des fichiers livrés), vérifie le cachet électronique de `rapport.pdf` et les fichiers qu'il nomme, et, avec `--stellar`, confirme le mémo de chaque transaction auprès d'un serveur Horizon. Quand les messages sont dans le dossier, chaque message est reconstitué (corps des pièces jointes repris de `pieces/`, base64 sur 76 colonnes, CRLF), son SHA-256 comparé à `message_hash`, son destinataire, ses identifiants et ses pièces comparés à la ligne ; `recu/` et `pieces.csv` sont comparés à la feuille d'ouverture. Sans eux, `message_hash` est pris tel que la preuve l'inscrit, et la sortie le dit.
 
-The technical guide to redo all of this by hand, with a one-page reference script, is `apps/notify/internal/export/GUIDE-TECHNIQUE.md`; it is written into every proof archive.
+Le compte rendu se termine par `VERDICT  conforme` ou `VERDICT  NON CONFORME`, avec la liste des écarts. Code de sortie 0 si tout est cohérent, 1 sinon, 2 sur une erreur d'usage.
 
-The verification itself lives in `internal/verify`, shared by this command and the desktop application (`cmd/msn-verify-desktop`, in preparation): opening a folder or an archive, verifying a bundle, a summary or one line, searching the lines, preparing the documents. The command only parses its arguments and prints.
+**Vérifier un destinataire** :
 
-Build: `go build -ldflags "-X main.version=<tag>" ./cmd/msn-verify`.
+```
+msn-verify line 3f2a9c1e-…-preuve/ 3f2a9c1e-0000042 --stellar
+```
 
-## Third-party notices
+`line` fait la même chose pour une ligne et écrit son document de preuve (message, faits, feuilles, chemins de Merkle, jetons, transactions, faits d'exécution) et, quand les messages sont là, le message exact (`msn-verify-<ms_id>-<date>.eml`, ou `--eml`). Un message reconstitué qui ne correspond pas à `message_hash` n'est jamais écrit. Quand une ligne porte un refus puis une remise (le serveur du destinataire a d'abord refusé, puis accepté une nouvelle tentative), les deux feuilles, de remise et corrective, sont vérifiées et datées.
 
-`THIRD-PARTY-NOTICES.md` lists the Go modules compiled into the released binaries, with the text of their licences, and is
-shipped with the binaries. After a dependency change, run `scripts/mentions-tiers.sh` and commit the file; the release build runs `scripts/mentions-tiers.sh --verifier` and fails when it is out of date.
+**Vérifier la synthèse seule** : donnée à `bundle`, l'archive `<campagne>-synthese.zip` est contrôlée pour ce qu'elle peut prouver par elle-même, le cachet électronique de `rapport.pdf` et les fichiers qu'il nomme. La preuve elle-même se vérifie sur l'archive de preuve.
+
+**Documents produits.** Chaque exécution écrit un PDF dans le répertoire courant, `msn-verify-<identifiant>-<date>.pdf` sauf `--out` : le procès-verbal d'une campagne (verdict, faits d'exécution, résultat par arbre, SHA-256 de chaque fichier du dossier) ou le document de preuve d'une ligne. Sans `--horizon`, le réseau nommé dans `trees.csv` choisit le serveur Horizon (public ou testnet). `--tsa-anchors fichier.pem` ajoute des autorités d'horodatage de confiance à celles intégrées (les autorités Uanataca de la liste de confiance eIDAS).
+
+### Ce qui est vérifié, dans l'ordre
+
+1. **Messages** : reconstitution octet pour octet et comparaison avec `message_hash`, destinataire, identifiants, pièces.
+2. **Feuilles** : chaque feuille d'émission, de remise et corrective recalculée à partir des faits inscrits.
+3. **Arbres** : chaque racine reconstruite, chaînage vers l'arbre précédent.
+4. **Jetons d'horodatage** : signature, usage, empreinte couverte, chaîne de certification.
+5. **Ouverture et clôture** : ce qui devait être envoyé, ce qui a été livré, empreintes des fichiers.
+6. **Cachet** du rapport et fichiers nommés sous le cachet.
+7. **Stellar**, sur demande : mémo de chaque transaction = racine de son arbre.
+
+### Structure du dépôt
+
+```
+cmd/msn-verify/         la commande : analyse des arguments, affichage
+internal/verify/        le moteur commun à la commande et à l'application de bureau : ouverture d'un dossier
+                        ou d'une archive, vérification d'une campagne, d'une synthèse ou d'une ligne, recherche,
+                        préparation des documents
+internal/bundle/        lecture du dossier de preuve et contrôles (feuilles, arbres, jetons, cachet, clôture, messages)
+internal/leafv/ merklev/ msgv/ tsav/ sealv/ stellarv/   feuilles, Merkle, messages, RFC 3161, cachet PDF, Horizon
+internal/pdfv/          procès-verbal et document de preuve
+scripts/mentions-tiers.sh   régénère THIRD-PARTY-NOTICES.md
+```
+
+Tests : `go test ./...`. La commande ne dépend d'aucune bibliothèque graphique et se compile sans cgo pour les cinq cibles.
+
+### Mentions des tiers, sécurité, licence
+
+`THIRD-PARTY-NOTICES.md` liste les modules Go compilés dans les exécutables livrés, avec le texte de leur licence ; il est livré avec eux. Après un changement de dépendance, lancez `scripts/mentions-tiers.sh` et validez le fichier ; la construction de release lance `scripts/mentions-tiers.sh --verifier` et échoue s'il n'est plus à jour.
+
+Pour signaler une faiblesse de l'outil, écrivez à `contact@mailstone.fr` plutôt que d'ouvrir un ticket public.
+
+Publié sous licence **MIT** (fichier `LICENSE`) : un outil de vérification remis à des tiers doit pouvoir être lu, compilé et audité par eux.
+
+---
+
+## English
+
+### What it is
+
+When a MailStone Notify campaign is closed, its recipient gets a proof bundle: every message as it was handed to the relay, the facts of its emission and delivery, their hashes, the Merkle trees that gather them, the RFC 3161 timestamp tokens of a qualified authority and the Stellar transactions anchoring every root. This tool redoes the whole proof from that bundle.
+
+It is **independent by construction**: it re-implements the published formats (message, leaf, tree, archive) from their description and shares no code with the service that sent the campaign. It works **offline**; the only possible network access, reading the Stellar blockchain, happens only when asked (`--stellar`). Nothing leaves your computer.
+
+It comes as a command, `msn-verify`, described here. A desktop application, **MailStone Notify Verify** (`msn-verify-desktop`), is in preparation on the same engine: Windows, macOS and Linux, drag and drop of the archive, verdict on screen, same documents.
+
+### What you received
+
+At closing, MailStone Notify hands over two archives, named after the campaign identifier:
+
+| Archive | For whom | Content |
+|---|---|---|
+| `<campaign>-synthese.zip` | the decision maker | `LISEZ-MOI.pdf`, `rapport.pdf` (the campaign report, **electronically sealed** by MailStone), `resultat.csv` (your original file with the status of every line) |
+| `<campaign>-preuve.zip` | the verifier | everything needed to redo the proof: `preuve.csv`, `trees.csv`, `tsa/*.tsr`, `opening.json`, `closing.json`, `rapport.pdf`, `resultat.csv`, `messages/`, `pieces/`, `recu/`, `GUIDE-TECHNIQUE.md` |
+
+`GUIDE-TECHNIQUE.md`, written into every proof archive, describes the same verification step by step, with or without this tool.
+
+### Install
+
+One executable per system, no installation, no dependency: Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Executables are published in the [releases](../../releases) of this repository with their `SHA256SUMS`; until the first release, build from source:
+
+```
+go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
+```
+
+### Use
+
+```
+msn-verify bundle <dir|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf] [--workdir DIR]
+msn-verify line   <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out proof.pdf] [--workdir DIR]
+msn-verify version
+```
+
+`<dir|zip>` is the proof archive, as the archive itself or as the folder it was unzipped into. An archive is unzipped first, into a folder of the same name next to it or in `--workdir`; an entry that would land outside that folder, a symbolic link, or an archive whose announced size exceeds the cap is refused.
+
+**Verify the whole campaign**: `msn-verify bundle <campaign>-preuve.zip --stellar`. `bundle` recomputes every leaf of `preuve.csv`, rebuilds every tree of `trees.csv` (link leaf at index 0, chain to the previous token), opens every `.tsr` token (CMS signature, RSASSA-PSS included; timeStamping usage; signed imprint = root; chain up to a trusted authority), checks `opening.json` and `closing.json` (including the hashes of the delivered files), verifies the electronic seal of `rapport.pdf` and the files it names, and with `--stellar` confirms the memo of every transaction on a Horizon server. When the messages are in the bundle, every message is rebuilt (attachment bodies put back from `pieces/`, base64 on 76 columns, CRLF), its SHA-256 compared with `message_hash`, its recipient, identifiers and attachments with the row; `recu/` and `pieces.csv` are compared with the opening leaf. Without them, `message_hash` is taken as the proof file states it, and the output says so. The account ends with `VERDICT  conforme` or `VERDICT  NON CONFORME` and the list of discrepancies. Exit code 0 when everything is consistent, 1 otherwise, 2 on a usage error.
+
+**Verify one recipient**: `msn-verify line <campaign>-preuve/ <ms_id> --stellar`. `line` does the same for one line and writes its proof document (message, facts, leaves, Merkle paths, tokens, transactions, execution facts) and, when the messages are at hand, the exact message (`msn-verify-<ms_id>-<date>.eml`, or `--eml`). A rebuilt message that does not match `message_hash` is never written out. When a line carries a refusal then a delivery (the recipient's server first refused, then accepted a retry), both the delivery leaf and the corrective leaf are verified and dated.
+
+**Verify the summary alone**: given to `bundle`, `<campaign>-synthese.zip` is checked for what it can prove on its own, the electronic seal of `rapport.pdf` and the files it names. The proof itself needs the proof archive.
+
+**Documents.** Every run writes a PDF in the current directory, `msn-verify-<id>-<date>.pdf` unless `--out` names it: the procès-verbal of a campaign (verdict, execution facts, per-tree results, SHA-256 of every file of the folder) or the proof document of a line. Without `--horizon`, the network named in `trees.csv` picks the Horizon server (public or testnet). `--tsa-anchors file.pem` trusts additional timestamping authorities besides the built-in ones (the Uanataca authorities of the eIDAS trusted list).
+
+### What is checked, in order
+
+1. **Messages**: byte-for-byte rebuild and comparison with `message_hash`, recipient, identifiers, attachments.
+2. **Leaves**: every emission, delivery and corrective leaf recomputed from the recorded facts.
+3. **Trees**: every root rebuilt, chain to the previous tree.
+4. **Timestamp tokens**: signature, usage, covered imprint, certificate chain.
+5. **Opening and closing**: what was to be sent, what was delivered, file hashes.
+6. **Seal** of the report and the files named under it.
+7. **Stellar**, on request: the memo of every transaction equals the root of its tree.
+
+### Repository layout
+
+```
+cmd/msn-verify/         the command: argument parsing, printing
+internal/verify/        the engine shared by the command and the desktop application: opening a folder or an
+                        archive, verifying a campaign, a summary or one line, searching, preparing the documents
+internal/bundle/        reading the proof bundle and its checks (leaves, trees, tokens, seal, closing, messages)
+internal/leafv/ merklev/ msgv/ tsav/ sealv/ stellarv/   leaves, Merkle, messages, RFC 3161, PDF seal, Horizon
+internal/pdfv/          procès-verbal and proof document
+scripts/mentions-tiers.sh   regenerates THIRD-PARTY-NOTICES.md
+```
+
+Tests: `go test ./...`. The command depends on no graphical library and builds without cgo for the five targets.
+
+### Third-party notices, security, licence
+
+`THIRD-PARTY-NOTICES.md` lists the Go modules compiled into the released binaries, with the text of their licences, and ships with them. After a dependency change, run `scripts/mentions-tiers.sh` and commit the file; the release build runs `scripts/mentions-tiers.sh --verifier` and fails when it is out of date.
+
+To report a weakness of the tool, write to `contact@mailstone.fr` rather than opening a public issue.
+
+Released under the **MIT** licence (`LICENSE` file): a verification tool handed to third parties must be readable, buildable and auditable by them.
