@@ -25,8 +25,9 @@ import (
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
 
-// Tool is the name recorded in the documents.
-const Tool = "msn-verify"
+// Tool is the name recorded in the documents; the desktop application sets
+// its own.
+var Tool = "msn-verify"
 
 // Version of the tool, set by the program at build time.
 var Version = "dev"
@@ -184,7 +185,7 @@ type Summary struct {
 	Extracted        bool
 	Campaign         string
 	Opening, Closing *bundle.Record
-	Trees            int // trees of trees.csv, the opening and closing records apart
+	Trees            int // every anchored tree, the opening and closing records included (what the verification counts)
 	TreesByStage     map[string]int
 	Network          string
 	MessagesProvided bool
@@ -199,18 +200,9 @@ func (w *Workspace) Summary() Summary {
 		return s
 	}
 	s.Campaign, s.Opening, s.Closing, s.MessagesProvided, s.Horizon = b.CampaignID(), b.Opening, b.Closing, b.MessagesRoot != "", w.Horizon
-	records := map[string]bool{}
-	for _, r := range []*bundle.Record{b.Opening, b.Closing} {
-		if r != nil {
-			records[r.Tree.Name] = true
-		}
-	}
 	for _, t := range b.Trees {
 		if s.Network == "" && t.StellarNet != "" {
 			s.Network = t.StellarNet
-		}
-		if records[t.Name] {
-			continue
 		}
 		s.Trees++
 		s.TreesByStage[t.Stage]++

@@ -82,6 +82,7 @@ type Leaf struct {
 	Fields    []string
 	Facts     map[string]string
 	Hash      string
+	HashOK    bool // the leaf recomputed from the facts equals Hash
 	Tree      string
 	Index     int
 	Root      string

@@ -1,6 +1,8 @@
 /build/bin/
-/dist/
-/.tools/
 /.cache/
-msn-verify-*.pdf
+/dist/
+*.exe
+/frontend/wailsjs/
 msn-verify-*.eml
+msn-verify-*.pdf
+/.tools/

@@ -141,6 +141,7 @@ func (w *Workspace) checkLeaf(ctx context.Context, res *LineResult, used map[str
 	l := pdfv.Leaf{Title: title, Fields: fields, Facts: facts, Hash: hash, Tree: tree}
 	l.Index, _ = strconv.Atoi(index)
 	recomputed := leafv.FromMap(prefix, fields, facts)
+	l.HashOK = recomputed == hash
 	res.say("%s\n  feuille     %s  recalcul %s", title, hash, mark(recomputed == hash))
 	res.OK = res.OK && recomputed == hash
 	t := b.Trees[tree]

@@ -31,8 +31,11 @@ import (
 // sealed report) is the SHA-256 the bundle claims for the token file.
 type Tree struct {
 	Name, Stage, Root, PrevTree, PrevRoot, PrevTSASHA, TSAFile, TSASHA, TSAProvider, TSASerial, TSATime, StellarTx, StellarNet, Status string
-	Seq, LeafCount                                                                                                                     int
-	StellarLedger                                                                                                                      int64
+	// ClosedAt and StellarTime are the times the bundle states (closed_at,
+	// stellar_time); TSATime is the one the token itself carries.
+	ClosedAt, StellarTime string
+	Seq, LeafCount        int
+	StellarLedger         int64
 }
 
 // Record is opening.json or closing.json.
@@ -47,6 +50,9 @@ type Record struct {
 		Root          string `json:"root"`
 		TSAFile       string `json:"tsa_file"`
 		TSAProvider   string `json:"tsa_provider"`
+		TSASerial     string `json:"tsa_serial"`
+		TSATime       string `json:"tsa_time"`
+		StellarTime   string `json:"stellar_time"`
 		StellarTx     string `json:"stellar_tx"`
 		StellarNet    string `json:"stellar_network"`
 		StellarLedger int64  `json:"stellar_ledger"`
@@ -162,7 +168,8 @@ func Load(dir string) (*Bundle, error) {
 		}
 		t := &Tree{Name: m["tree"], Stage: m["stage"], Root: m["root"], PrevTree: m["prev_tree"], PrevRoot: m["prev_root"],
 			PrevTSASHA: m["prev_tsa_sha256"], TSAFile: m["tsa_file"], TSASHA: m["tsa_sha256"], TSAProvider: m["tsa_provider"], TSASerial: m["tsa_serial"],
-			TSATime: m["tsa_time"], StellarTx: m["stellar_tx"], StellarNet: m["stellar_network"], Status: m["status"]}
+			TSATime: m["tsa_time"], StellarTx: m["stellar_tx"], StellarNet: m["stellar_network"], Status: m["status"],
+			ClosedAt: m["closed_at"], StellarTime: m["stellar_time"]}
 		t.Seq, _ = strconv.Atoi(m["seq"])
 		t.LeafCount, _ = strconv.Atoi(m["leaf_count"])
 		t.StellarLedger, _ = strconv.ParseInt(m["stellar_ledger"], 10, 64)
@@ -612,7 +619,8 @@ func (b *Bundle) RecordTrees() []*Tree {
 			continue
 		}
 		out = append(out, &Tree{Name: r.Tree.Name, Stage: r.Kind, Seq: 1, Root: r.Tree.Root, TSAFile: r.Tree.TSAFile,
-			TSAProvider: r.Tree.TSAProvider, StellarTx: r.Tree.StellarTx, StellarNet: r.Tree.StellarNet, StellarLedger: r.Tree.StellarLedger, Status: r.Tree.Status, LeafCount: 1})
+			TSAProvider: r.Tree.TSAProvider, TSASerial: r.Tree.TSASerial, TSATime: r.Tree.TSATime, StellarTime: r.Tree.StellarTime,
+			StellarTx: r.Tree.StellarTx, StellarNet: r.Tree.StellarNet, StellarLedger: r.Tree.StellarLedger, Status: r.Tree.Status, LeafCount: 1})
 	}
 	return out
 }

@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>MailStone Notify Verify</title>
+    <link rel="icon" href="assets/favicon.png">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="booting">
+    <div class="app">
+        <header class="topbar">
+            <div class="topbar-left">
+                <img src="assets/logo-icon-white.png" alt="MailStone" class="topbar-logo">
+                <span class="topbar-title">MailStone</span>
+                <span class="topbar-separator">|</span>
+                <span class="topbar-subtitle">Notify Verify</span>
+            </div>
+            <div class="topbar-right">
+                <div class="lang-switch" role="group" aria-label="Langue">
+                    <button class="lang-button" data-lang="fr" title="Français">FR</button>
+                    <button class="lang-button" data-lang="en" title="English">EN</button>
+                </div>
+                <label class="switch" id="advanced-switch" data-i18n-title="topbar.advancedHint" title="">
+                    <input type="checkbox" id="advanced-toggle">
+                    <span class="switch-track"></span>
+                    <span data-i18n="topbar.advanced">Mode avancé</span>
+                </label>
+                <button class="topbar-btn" id="settings-btn">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h0a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h0a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v0a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                    <span data-i18n="topbar.settings">Réglages</span>
+                </button>
+                <span class="topbar-version" id="version"></span>
+                <button class="topbar-info-btn" id="about-btn" data-i18n-title="topbar.about" title="À propos">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                </button>
+            </div>
+        </header>
+
+        <nav class="tabs" id="tabs">
+            <button class="tab active" data-view="verify"><span class="tab-num">1-2-3</span><span data-i18n="tabs.verify">Vérification</span></button>
+            <button class="tab" data-view="lines" disabled><span data-i18n="tabs.lines">Destinataires</span></button>
+            <button class="tab" data-view="timeline" disabled><span data-i18n="tabs.timeline">Chronologie</span></button>
+            <button class="tab" data-view="journal"><span data-i18n="tabs.journal">Journal</span></button>
+        </nav>
+
+        <main class="content">
+
+            <!-- ============================ Vérification : 3 étapes ============================ -->
+            <section class="view" id="view-verify">
+                <ol class="steps">
+                    <li class="step active" id="step-1"><span class="step-num">1</span><span data-i18n="steps.open">Déposer le dossier</span></li>
+                    <li class="step" id="step-2"><span class="step-num">2</span><span data-i18n="steps.verify">Vérifier</span></li>
+                    <li class="step" id="step-3"><span class="step-num">3</span><span data-i18n="steps.result">Lire le résultat</span></li>
+                </ol>
+
+                <!-- Étape 1 -->
+                <div class="card" id="card-open">
+                    <div class="dropzone" id="dropzone" tabindex="0">
+                        <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                        <p class="dropzone-title" data-i18n="drop.title">Déposez ici l'archive reçue de MailStone</p>
+                        <p class="dropzone-hint" data-i18n="drop.hint">L'archive de preuve (…-preuve.zip) ou la synthèse (…-synthese.zip), ou le dossier déjà décompressé.</p>
+                        <div class="dropzone-actions">
+                            <button class="btn btn-primary" id="choose-archive" data-i18n="drop.chooseArchive">Choisir une archive…</button>
+                            <button class="btn btn-secondary" id="choose-folder" data-i18n="drop.chooseFolder">Choisir un dossier…</button>
+                        </div>
+                        <p class="dropzone-progress" id="open-progress" hidden></p>
+                    </div>
+                </div>
+
+                <div class="card" id="card-opened" hidden>
+                    <div class="card-head">
+                        <h2 id="opened-title"></h2>
+                        <button class="btn btn-ghost" id="open-other" data-i18n="opened.other">Ouvrir un autre dossier</button>
+                    </div>
+                    <dl class="facts" id="opened-facts"></dl>
+                    <div class="fingerprint" id="fingerprint-block">
+                        <label for="fingerprint-input" data-i18n="fp.label">Empreinte reçue par un autre canal (facultatif)</label>
+                        <div class="fingerprint-row">
+                            <input type="text" id="fingerprint-input" data-i18n-placeholder="fp.placeholder" placeholder="" spellcheck="false" autocomplete="off">
+                            <span class="fingerprint-result" id="fingerprint-result"></span>
+                        </div>
+                        <p class="hint" data-i18n="fp.hint">Collez l'empreinte SHA-256 indiquée dans le courriel de livraison ou le LISEZ-MOI : elle doit être identique à celle de l'archive déposée.</p>
+                    </div>
+                    <details class="files" id="opened-files-details">
+                        <summary id="opened-files-summary"></summary>
+                        <table class="table" id="opened-files"></table>
+                    </details>
+                </div>
+
+                <!-- Étape 2 -->
+                <div class="card" id="card-verify" hidden>
+                    <div class="verify-row">
+                        <button class="btn btn-primary btn-large" id="verify-btn"></button>
+                        <label class="check" id="stellar-check">
+                            <input type="checkbox" id="stellar-toggle">
+                            <span data-i18n="verify.stellar">Interroger aussi la blockchain Stellar (connexion internet)</span>
+                        </label>
+                    </div>
+                    <div class="progress" id="verify-progress" hidden>
+                        <div class="spinner"></div>
+                        <span id="verify-progress-text"></span>
+                    </div>
+                    <pre class="log advanced-only" id="verify-log" hidden></pre>
+                </div>
+
+                <!-- Étape 3 -->
+                <div class="card" id="card-result" hidden>
+                    <div class="verdict" id="verdict">
+                        <div class="verdict-icon" id="verdict-icon"></div>
+                        <div>
+                            <div class="verdict-title" id="verdict-title"></div>
+                            <div class="verdict-text" id="verdict-text"></div>
+                        </div>
+                    </div>
+                    <ul class="checks" id="checks"></ul>
+                    <div class="problems" id="problems" hidden>
+                        <h3 data-i18n="result.problems">Écarts constatés</h3>
+                        <ul id="problems-list"></ul>
+                    </div>
+                    <div class="actions">
+                        <button class="btn btn-primary" id="save-pv" data-i18n="result.savePV">Enregistrer le procès-verbal (PDF)</button>
+                        <button class="btn btn-secondary" id="goto-lines" data-i18n="result.gotoLines">Vérifier un destinataire</button>
+                        <button class="btn btn-secondary" id="goto-timeline" data-i18n="result.gotoTimeline">Voir la chronologie</button>
+                    </div>
+                    <div class="advanced-only" id="result-advanced">
+                        <h3 data-i18n="result.trees">Arbres et jetons</h3>
+                        <div class="table-wrap"><table class="table" id="trees-table"></table></div>
+                        <h3 data-i18n="result.account">Compte rendu</h3>
+                        <pre class="log" id="result-summary"></pre>
+                        <h3 data-i18n="adv.command">Commande équivalente</h3>
+                        <pre class="log" id="result-command"></pre>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============================ Destinataires ============================ -->
+            <section class="view" id="view-lines" hidden>
+                <div class="card">
+                    <h2 data-i18n="lines.title">Vérifier un destinataire</h2>
+                    <p class="hint" data-i18n="lines.hint">Cherchez par adresse, nom, référence ou identifiant de ligne : tout ce que contient votre fichier de résultat.</p>
+                    <div class="search-row">
+                        <input type="search" id="search-input" data-i18n-placeholder="lines.placeholder" placeholder="" autocomplete="off">
+                        <button class="btn btn-primary" id="search-btn" data-i18n="lines.search">Chercher</button>
+                    </div>
+                    <p class="hint" id="search-count"></p>
+                    <div class="table-wrap"><table class="table clickable" id="hits-table"></table></div>
+                </div>
+                <div class="card" id="card-line" hidden>
+                    <div class="card-head">
+                        <h2 id="line-title"></h2>
+                        <span class="muted" id="line-duration"></span>
+                    </div>
+                    <div class="verdict small" id="line-verdict">
+                        <div class="verdict-icon" id="line-verdict-icon"></div>
+                        <div>
+                            <div class="verdict-title" id="line-verdict-title"></div>
+                            <div class="verdict-text" id="line-verdict-text"></div>
+                        </div>
+                    </div>
+                    <ul class="checks" id="line-checks"></ul>
+                    <div class="actions">
+                        <button class="btn btn-primary" id="save-line-pdf" data-i18n="lines.savePDF">Enregistrer le document de preuve (PDF)</button>
+                        <button class="btn btn-secondary" id="save-eml" data-i18n="lines.saveEML">Enregistrer le message exact (.eml)</button>
+                    </div>
+                    <div class="advanced-only">
+                        <h3 data-i18n="lines.leaves">Feuilles, arbres, jetons</h3>
+                        <div id="line-leaves"></div>
+                        <h3 data-i18n="lines.row">Ligne du fichier de preuve</h3>
+                        <div class="table-wrap"><table class="table kv" id="line-row"></table></div>
+                        <h3 data-i18n="result.account">Compte rendu</h3>
+                        <pre class="log" id="line-trace"></pre>
+                        <h3 data-i18n="adv.command">Commande équivalente</h3>
+                        <pre class="log" id="line-command"></pre>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============================ Chronologie ============================ -->
+            <section class="view" id="view-timeline" hidden>
+                <div class="card">
+                    <h2 data-i18n="timeline.title">Chronologie certifiée</h2>
+                    <p class="hint" data-i18n="timeline.hint">Chaque étape est datée par le jeton d'horodatage d'une autorité indépendante, pas par MailStone. La vérification de l'étape 2 contrôle ces jetons.</p>
+                    <ol class="timeline" id="timeline"></ol>
+                </div>
+            </section>
+
+            <!-- ============================ Journal ============================ -->
+            <section class="view" id="view-journal" hidden>
+                <div class="card">
+                    <div class="card-head">
+                        <h2 data-i18n="journal.title">Journal des vérifications</h2>
+                        <div>
+                            <button class="btn btn-secondary" id="export-journal-txt" data-i18n="journal.exportTxt">Exporter en texte</button>
+                            <button class="btn btn-secondary" id="export-journal-json" data-i18n="journal.exportJson">Exporter en JSON</button>
+                        </div>
+                    </div>
+                    <p class="hint" data-i18n="journal.hint">Tout ce que vous avez fait dans cette fenêtre, avec l'heure et le résultat. Le journal n'est pas conservé à la fermeture : exportez-le pour votre dossier.</p>
+                    <table class="table" id="journal-table"></table>
+                </div>
+            </section>
+        </main>
+
+        <div class="toast" id="toast" hidden></div>
+    </div>
+
+    <!-- Modal -->
+    <div class="modal-backdrop" id="modal" hidden>
+        <div class="modal" role="dialog" aria-modal="true">
+            <div class="modal-head">
+                <h2 id="modal-title"></h2>
+                <button class="modal-close" id="modal-close" aria-label="Fermer">×</button>
+            </div>
+            <div class="modal-body" id="modal-body"></div>
+        </div>
+    </div>
+
+    <script src="i18n.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

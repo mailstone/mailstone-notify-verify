@@ -19,7 +19,7 @@ Quand une campagne MailStone Notify est clôturée, son destinataire reçoit un 
 
 Il est **indépendant par construction** : il réimplémente les formats publiés (message, feuille, arbre, archive) à partir de leur description et ne partage aucun code avec le service qui a envoyé la campagne. Il travaille **hors ligne** ; le seul accès réseau possible, la consultation de la blockchain Stellar, n'a lieu que si vous le demandez (`--stellar`). Rien ne sort de votre poste.
 
-Il existe en ligne de commande, `msn-verify`, décrite ici. Une application de bureau, **MailStone Notify Verify** (`msn-verify-desktop`), est en préparation sur le même moteur : Windows, macOS et Linux, glisser-déposer de l'archive, verdict à l'écran, mêmes documents.
+Il existe sous deux formes, sur le même moteur : l'application de bureau **MailStone Notify Verify** (`msn-verify-desktop`, Windows, macOS et Linux : on dépose l'archive, on lit le verdict, on enregistre les documents ; un interrupteur « Mode avancé » montre les détails techniques) et la ligne de commande `msn-verify`, pour l'audit scripté. Les deux produisent les mêmes documents.
 
 ### Ce que vous avez reçu
 
@@ -34,7 +34,9 @@ Le fichier `GUIDE-TECHNIQUE.md`, écrit dans chaque archive de preuve, décrit l
 
 ### Installer
 
-Un seul fichier exécutable par système, sans installation ni dépendance : Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Les exécutables sont publiés dans les [releases](../../releases) de ce dépôt avec leurs empreintes `SHA256SUMS` ; en attendant la première release, construisez-les depuis les sources :
+Application de bureau : un exécutable par système (`msn-verify-desktop-linux-amd64`, `msn-verify-desktop-windows-amd64.exe`, image disque macOS), sans installation. Sous Linux, la bibliothèque WebKitGTK 4.1 doit être présente (paquet `libwebkit2gtk-4.1-0`) ; sous Windows, WebView2 l'est sur Windows 10 et 11 à jour. Construction : `make build-linux`, `make build-windows` (CLI Wails construite par `make tools`).
+
+Ligne de commande : un seul fichier exécutable par système, sans installation ni dépendance : Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Les exécutables sont publiés dans les [releases](../../releases) de ce dépôt avec leurs empreintes `SHA256SUMS` ; en attendant la première release, construisez-les depuis les sources :
 
 ```
 go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
@@ -85,6 +87,9 @@ msn-verify line 3f2a9c1e-…-preuve/ 3f2a9c1e-0000042 --stellar
 ### Structure du dépôt
 
 ```
+main.go, app.go         l'application de bureau (Wails) : fenêtre, liaisons avec la page
+frontend/               la page de l'application : index.html, app.js, i18n.js (FR, EN), style.css
+build/                  icônes et ressources de construction (Windows, Linux, macOS)
 cmd/msn-verify/         la commande : analyse des arguments, affichage
 internal/verify/        le moteur commun à la commande et à l'application de bureau : ouverture d'un dossier
                         ou d'une archive, vérification d'une campagne, d'une synthèse ou d'une ligne, recherche,
@@ -95,7 +100,7 @@ internal/pdfv/          procès-verbal et document de preuve
 scripts/mentions-tiers.sh   régénère THIRD-PARTY-NOTICES.md
 ```
 
-Tests : `go test ./...`. La commande ne dépend d'aucune bibliothèque graphique et se compile sans cgo pour les cinq cibles.
+Tests : `make test`. La commande ne dépend d'aucune bibliothèque graphique et se compile sans cgo pour les cinq cibles ; seule l'application de bureau a besoin de GTK et WebKitGTK sous Linux.
 
 ### Mentions des tiers, sécurité, licence
 
@@ -115,7 +120,7 @@ When a MailStone Notify campaign is closed, its recipient gets a proof bundle: e
 
 It is **independent by construction**: it re-implements the published formats (message, leaf, tree, archive) from their description and shares no code with the service that sent the campaign. It works **offline**; the only possible network access, reading the Stellar blockchain, happens only when asked (`--stellar`). Nothing leaves your computer.
 
-It comes as a command, `msn-verify`, described here. A desktop application, **MailStone Notify Verify** (`msn-verify-desktop`), is in preparation on the same engine: Windows, macOS and Linux, drag and drop of the archive, verdict on screen, same documents.
+It comes in two forms, on the same engine: the desktop application **MailStone Notify Verify** (`msn-verify-desktop`, Windows, macOS and Linux: drop the archive, read the verdict, save the documents; an "Advanced mode" switch shows the technical details) and the command `msn-verify`, for scripted audits. Both produce the same documents.
 
 ### What you received
 
@@ -130,7 +135,9 @@ At closing, MailStone Notify hands over two archives, named after the campaign i
 
 ### Install
 
-One executable per system, no installation, no dependency: Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Executables are published in the [releases](../../releases) of this repository with their `SHA256SUMS`; until the first release, build from source:
+Desktop application: one executable per system (`msn-verify-desktop-linux-amd64`, `msn-verify-desktop-windows-amd64.exe`, macOS disk image), no installation. On Linux the WebKitGTK 4.1 library must be present (`libwebkit2gtk-4.1-0` package); on Windows, WebView2 is there on up-to-date Windows 10 and 11. Build: `make build-linux`, `make build-windows` (Wails CLI built by `make tools`).
+
+Command: one executable per system, no installation, no dependency: Linux (x86-64, ARM 64), macOS (Intel, Apple Silicon), Windows (x86-64). Executables are published in the [releases](../../releases) of this repository with their `SHA256SUMS`; until the first release, build from source:
 
 ```
 go build -ldflags "-X main.version=<version>" ./cmd/msn-verify
@@ -167,6 +174,9 @@ msn-verify version
 ### Repository layout
 
 ```
+main.go, app.go         the desktop application (Wails): window, bindings with the page
+frontend/               the application's page: index.html, app.js, i18n.js (FR, EN), style.css
+build/                  icons and build resources (Windows, Linux, macOS)
 cmd/msn-verify/         the command: argument parsing, printing
 internal/verify/        the engine shared by the command and the desktop application: opening a folder or an
                         archive, verifying a campaign, a summary or one line, searching, preparing the documents
@@ -176,7 +186,7 @@ internal/pdfv/          procès-verbal and proof document
 scripts/mentions-tiers.sh   regenerates THIRD-PARTY-NOTICES.md
 ```
 
-Tests: `go test ./...`. The command depends on no graphical library and builds without cgo for the five targets.
+Tests: `make test`. The command depends on no graphical library and builds without cgo for the five targets; only the desktop application needs GTK and WebKitGTK on Linux.
 
 ### Third-party notices, security, licence
 

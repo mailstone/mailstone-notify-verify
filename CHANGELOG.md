@@ -1,0 +1,24 @@
+# Journal des modifications
+
+Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; numérotation [SemVer](https://semver.org/lang/fr/).
+
+## [0.1.0] — 2026-11-28
+
+Première version de recette de l'application de bureau, et reprise de la commande dans ce dépôt.
+
+### Ajouté
+
+- **MailStone Notify Verify**, application de bureau (`msn-verify-desktop`, Windows et Linux ; macOS à suivre) : on dépose
+  l'archive de preuve ou la synthèse, on vérifie, on lit le verdict en langage courant, on enregistre le procès-verbal ;
+  recherche d'un destinataire sur les colonnes du fichier de résultat et document de preuve de la ligne, message exact ;
+  chronologie certifiée par les jetons d'horodatage ; journal des vérifications exportable ; comparaison de l'empreinte de
+  l'archive reçue ; interrupteur « Mode avancé » (empreintes, arbres, jetons, compte rendu, commande équivalente) ;
+  interface en français et en anglais ; hors ligne sauf Stellar sur demande.
+- `msn-verify` accepte l'archive zip elle-même (`<dir|zip>`, option `--workdir`) et vérifie ce que la synthèse prouve
+  seule (cachet du rapport et fichiers nommés).
+- Moteur commun `internal/verify`, partagé par la commande et l'application.
+
+### Modifié
+
+- Code importé du dépôt interne (`apps/notify-verify`), module `github.com/mailstone/mailstone-notify-verify`,
+  licence MIT.

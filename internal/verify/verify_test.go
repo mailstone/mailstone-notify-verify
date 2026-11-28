@@ -13,7 +13,7 @@ import (
 // proofFiles is the smallest folder bundle.Load accepts.
 var proofFiles = map[string]string{
 	"trees.csv":    "tree;stage;seq;root;leaf_count;closed_at;prev_tree;prev_root;prev_tsa_sha256;tsa_file;tsa_sha256;tsa_provider;tsa_serial;tsa_time;tsa_fallback;stellar_network;stellar_tx;stellar_ledger;stellar_time;status\n",
-	"opening.json": `{"kind":"opening","prefix":"o","fields":["campaign_id"],"facts":{"campaign_id":"0123456789abcdef"},"leaf_hash":"","tree":{"name":"open-1","stellar_network":"testnet"}}`,
+	"opening.json": `{"kind":"open","prefix":"o","fields":["campaign_id"],"facts":{"campaign_id":"0123456789abcdef"},"leaf_hash":"","tree":{"name":"open-1","stellar_network":"testnet"}}`,
 	"preuve.csv":   "ms_id;campaign_id;recipient_email;delivery_status\nL1;0123456789abcdef;a@example.test;delivered\n",
 }
 
@@ -60,7 +60,7 @@ func TestOpenProofFolder(t *testing.T) {
 		t.Fatalf("horizon %q", w.Horizon)
 	}
 	s := w.Summary()
-	if s.Campaign != "0123456789abcdef" || s.Trees != 0 || s.Network != "testnet" {
+	if s.Campaign != "0123456789abcdef" || s.Trees != 1 || s.TreesByStage["open"] != 1 || s.Network != "testnet" {
 		t.Fatalf("summary %+v", s)
 	}
 	hits, n, err := w.FindLines("A@EXAMPLE", 10)
