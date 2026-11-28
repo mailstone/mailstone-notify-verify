@@ -215,6 +215,9 @@ pre.log { background: #0f172a; color: #e5e7eb; border-radius: var(--radius-sm); 
 .checks .check-text { color: var(--text-secondary); font-size: 13px; }
 .checks .check-adv { color: var(--text-tertiary); font-size: 12px; margin-top: 3px; }
 
+.next-step { margin-top: 16px; padding: 12px 14px; background: var(--accent-soft); border-radius: var(--radius); display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+.next-step p { color: var(--text-secondary); font-size: 13.5px; margin: 0; }
+
 .problems { margin-top: 14px; padding: 12px 14px; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: var(--radius); }
 .problems h3 { color: var(--error); margin: 0 0 6px; }
 .problems ul { margin-left: 18px; font-size: 13px; }

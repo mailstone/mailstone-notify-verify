@@ -102,6 +102,8 @@ async function exportJournal(kind) {
 // ------------------------------------------------------------ navigation
 
 function showView(name) {
+    const tab = document.querySelector(`.tab[data-view=${name}]`);
+    if (tab && tab.disabled) { toast(errorText('E_NOT_PROOF'), { error: true }); return; }
     state.view = name;
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
     document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + name; });
@@ -333,7 +335,11 @@ function renderResult() {
     $('problems').hidden = !probs.length;
     $('problems-list').innerHTML = probs.map((p) => `<li>${esc(p)}</li>`).join('');
     $('save-pv').hidden = false;
+    $('goto-lines').hidden = false;
+    $('goto-timeline').hidden = false;
+    $('synth-next').hidden = true;
     $('result-advanced').hidden = false;
+    $('trees-block').hidden = false;
     const trees = rep.TreeResults || [];
     $('trees-table').innerHTML = `<thead><tr><th>${esc(t('common.tree'))}</th><th>${esc(t('common.leaves'))}</th><th>${esc(t('common.root'))}</th><th>${esc(t('common.token'))}</th><th>${esc(t('common.date'))}</th><th>Stellar</th></tr></thead><tbody>` +
         trees.map((x) => `<tr><td>${esc(x.Name)}</td><td>${fmtNum(x.Leaves)}</td><td><code>${esc(short(x.Root, 20))}</code> <span class="${x.RootOK ? 'ok' : 'ko'}">${x.RootOK ? '✓' : '✗'}</span></td><td>${esc(x.TSAProvider)} <span class="${x.TokenOK ? 'ok' : 'ko'}">${x.TokenOK ? '✓' : '✗'}</span><div class="muted">${esc(x.TokenNote || '')}</div></td><td>${esc(x.TSATime || '')}</td><td><code>${esc(short(x.StellarTx, 16))}</code><div class="muted">${esc(x.StellarNote || '')}</div></td></tr>`).join('') + '</tbody>';
@@ -349,19 +355,25 @@ function renderSynth() {
     if (r.Seal && r.Seal.Signed) {
         const when = r.Seal.Timestamp && r.Seal.Timestamp.GenTime ? fmtDate(r.Seal.Timestamp.GenTime) : '—';
         const sealOK = r.Seal.SignatureOK && r.Seal.CoversWhole && (!r.Seal.Timestamp || r.Seal.TimestampOK);
-        items.push(checkItem(sealOK, t('check.seal.title'), sealOK ? t('check.seal.ok', { signer: r.Seal.Signer, date: when, n: fmtNum((r.Files || []).length) }) : t('check.seal.ko'), esc(r.Seal.Issuer || '')));
+        const files = r.Files || [];
+        const present = files.filter((f) => f.Present).length;
+        items.push(checkItem(sealOK, t('check.seal.title'), sealOK ? t('synth.sealOk', { signer: r.Seal.Signer, date: when, present: fmtNum(present), n: fmtNum(files.length) }) : t('check.seal.ko'), esc(r.Seal.Issuer || '')));
     } else {
         items.push(checkItem(false, t('check.seal.title'), t('check.seal.none')));
     }
-    (r.Files || []).forEach((f) => {
-        items.push(checkItem(f.Present ? f.OK : null, f.Name, f.Present ? (f.OK ? t('check.closing.ok') : t('check.closing.ko')) : (r.Notes || []).find((n) => n.startsWith(f.Name)) || '', f.Present ? `<code>${esc(f.Actual)}</code>` : ''));
+    (r.Files || []).slice().sort((a, b) => (b.Present - a.Present) || a.Name.localeCompare(b.Name)).forEach((f) => {
+        items.push(checkItem(f.Present ? f.OK : null, f.Name, f.Present ? (f.OK ? t('synth.fileOk') : t('synth.fileKo')) : t('synth.fileAbsent'), f.Present ? `<code>${esc(f.Actual)}</code>` : ''));
     });
     $('checks').innerHTML = items.join('');
     const probs = r.Problems || [];
     $('problems').hidden = !probs.length;
     $('problems-list').innerHTML = probs.map((p) => `<li>${esc(p)}</li>`).join('');
     $('save-pv').hidden = true;
+    $('goto-lines').hidden = true;
+    $('goto-timeline').hidden = true;
+    $('synth-next').hidden = false;
     $('result-advanced').hidden = false;
+    $('trees-block').hidden = true;
     $('trees-table').innerHTML = '';
     $('result-summary').textContent = (r.Summary || []).join('\n') + '\n' + t('synth.noPV');
     $('result-command').textContent = state.opened ? `msn-verify bundle "${state.opened.path}"` : '';
@@ -379,7 +391,8 @@ async function savePV() {
 
 async function doSearch() {
     const q = $('search-input').value.trim();
-    if (!q || !state.opened || state.opened.kind !== 'preuve') return;
+    if (!q) return;
+    if (!state.opened || state.opened.kind !== 'preuve') { toast(errorText(state.opened ? 'E_NOT_PROOF' : 'E_NO_WORKSPACE'), { error: true }); return; }
     try {
         const r = await Go().FindLines(q, 200);
         state.hits = r;
@@ -524,6 +537,7 @@ async function init() {
     $('dropzone').onclick = pickArchive;
     $('dropzone').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickArchive(); } };
     $('open-other').onclick = resetOpen;
+    $('open-proof').onclick = pickArchive;
     $('fingerprint-input').oninput = compareFingerprint;
     $('verify-btn').onclick = runVerify;
     $('stellar-toggle').onchange = async () => { state.settings.stellar = $('stellar-toggle').checked; await saveSettings(); };

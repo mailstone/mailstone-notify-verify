@@ -123,9 +123,15 @@
                         <button class="btn btn-secondary" id="goto-lines" data-i18n="result.gotoLines">Vérifier un destinataire</button>
                         <button class="btn btn-secondary" id="goto-timeline" data-i18n="result.gotoTimeline">Voir la chronologie</button>
                     </div>
+                    <div class="next-step" id="synth-next" hidden>
+                        <p data-i18n="synth.next">Pour vérifier un destinataire ou voir la chronologie, il faut l'archive de preuve (…-preuve.zip), qui contient ce que la synthèse résume.</p>
+                        <button class="btn btn-secondary" id="open-proof" data-i18n="synth.openProof">Ouvrir l'archive de preuve…</button>
+                    </div>
                     <div class="advanced-only" id="result-advanced">
-                        <h3 data-i18n="result.trees">Arbres et jetons</h3>
-                        <div class="table-wrap"><table class="table" id="trees-table"></table></div>
+                        <div id="trees-block">
+                            <h3 data-i18n="result.trees">Arbres et jetons</h3>
+                            <div class="table-wrap"><table class="table" id="trees-table"></table></div>
+                        </div>
                         <h3 data-i18n="result.account">Compte rendu</h3>
                         <pre class="log" id="result-summary"></pre>
                         <h3 data-i18n="adv.command">Commande équivalente</h3>
