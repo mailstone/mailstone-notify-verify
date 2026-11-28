@@ -82,6 +82,7 @@
                         </div>
                         <p class="hint" data-i18n="fp.hint">Collez l'empreinte SHA-256 indiquée dans le courriel de livraison ou le LISEZ-MOI : elle doit être identique à celle de l'archive déposée.</p>
                     </div>
+                    <p class="advanced-only" id="guide-block" hidden><button class="btn btn-ghost" id="open-guide" data-i18n="adv.openGuide">Ouvrir le guide technique de l'archive</button></p>
                     <details class="files" id="opened-files-details">
                         <summary id="opened-files-summary"></summary>
                         <table class="table" id="opened-files"></table>
@@ -131,6 +132,7 @@
                         <div id="trees-block">
                             <h3 data-i18n="result.trees">Arbres et jetons</h3>
                             <div class="table-wrap"><table class="table" id="trees-table"></table></div>
+                            <p class="actions"><button class="btn btn-secondary" id="export-trees" data-i18n="adv.exportTrees">Exporter les arbres de la campagne (JSON)…</button></p>
                         </div>
                         <h3 data-i18n="result.account">Compte rendu</h3>
                         <pre class="log" id="result-summary"></pre>
@@ -170,6 +172,13 @@
                         <button class="btn btn-secondary" id="save-eml" data-i18n="lines.saveEML">Enregistrer le message exact (.eml)</button>
                     </div>
                     <div class="advanced-only">
+                        <h3 data-i18n="adv.dossier">Dossier technique du destinataire</h3>
+                        <p class="hint" data-i18n="adv.dossierHint"></p>
+                        <div class="actions" style="margin-top:0">
+                            <button class="btn btn-secondary" id="copy-dossier" data-i18n="adv.copyJson">Copier le JSON</button>
+                            <button class="btn btn-secondary" id="save-dossier" data-i18n="adv.saveJson">Enregistrer le JSON…</button>
+                        </div>
+                        <div id="line-dossier"></div>
                         <h3 data-i18n="lines.leaves">Feuilles, arbres, jetons</h3>
                         <div id="line-leaves"></div>
                         <h3 data-i18n="lines.row">Ligne du fichier de preuve</h3>

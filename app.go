@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +48,7 @@ var (
 	errNotProof    = errors.New("E_NOT_PROOF")
 	errNoMessage   = errors.New("E_NO_MESSAGE")
 	errCancelled   = errors.New("E_CANCELLED")
+	errNoGuide     = errors.New("E_NO_GUIDE")
 )
 
 // NewApp prepares the configuration and cache folders.
@@ -216,6 +218,7 @@ type Opened struct {
 	ZipSize   int64             `json:"zipSize"`
 	Summary   verify.Summary    `json:"summary"`
 	Files     []bundle.FileHash `json:"files"`
+	HasGuide  bool              `json:"hasGuide"` // GUIDE-TECHNIQUE.md is in the bundle
 }
 
 // OpenDeliverable opens a folder or a zip archive (proof or summary). An
@@ -255,6 +258,9 @@ func (a *App) OpenDeliverable(path string) (*Opened, error) {
 		return nil, err
 	}
 	o := &Opened{Path: path, Dir: ws.Dir, Kind: string(ws.Kind), Extracted: ws.Extracted, IsZip: isZip, Summary: ws.Summary(), Files: files}
+	if _, err := os.Stat(filepath.Join(ws.Dir, "GUIDE-TECHNIQUE.md")); err == nil {
+		o.HasGuide = true
+	}
 	if isZip {
 		if d, err := hashFile(path); err == nil {
 			o.ZipSHA256, o.ZipSize = d.SHA256, d.Size
@@ -489,4 +495,85 @@ func (a *App) Describe() string {
 		return ""
 	}
 	return fmt.Sprintf("%s (%s)", a.opened.Path, a.opened.Kind)
+}
+
+// -------------------------------------------------------- expert extracts
+
+// LineDossier assembles the technical dossier of a line (the facts of the
+// bundle side by side with what the rules produce from them), for an expert
+// who redoes the proof by hand or with another tool.
+func (a *App) LineDossier(msID string) (*verify.LineDossier, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return nil, err
+	}
+	return ws.LineDossier(a.ctx, msID)
+}
+
+// SaveLineDossier writes the technical dossier of a line as JSON.
+func (a *App) SaveLineDossier(msID, title, filterName string) (string, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return "", err
+	}
+	d, err := ws.LineDossier(a.ctx, msID)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path, err := a.saveDialog(title, "msn-verify-"+msID+"-dossier-technique.json", filterName, "*.json")
+	if err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, data, 0o644)
+}
+
+// SaveTreesExport writes every tree of the campaign (leaves, root, token,
+// anchor) as JSON.
+func (a *App) SaveTreesExport(title, filterName string) (string, error) {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return "", err
+	}
+	e, err := ws.TreesExport(a.ctx)
+	if err != nil {
+		return "", err
+	}
+	data, err := json.MarshalIndent(e, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path, err := a.saveDialog(title, "msn-verify-"+verify.Short8(e.Campaign)+"-arbres.json", filterName, "*.json")
+	if err != nil {
+		return "", err
+	}
+	return path, os.WriteFile(path, data, 0o644)
+}
+
+// OpenGuide opens the technical guide written in the proof archive.
+func (a *App) OpenGuide() error {
+	ws, _, err := a.workspace()
+	if err != nil {
+		return err
+	}
+	p := filepath.Join(ws.Dir, "GUIDE-TECHNIQUE.md")
+	if _, err := os.Stat(p); err != nil {
+		return errNoGuide
+	}
+	return a.OpenPath(p)
+}
+
+// Formats is what GetFormats returns: the rules and the five leaf formats.
+type Formats struct {
+	Rules  verify.Rules        `json:"rules"`
+	Leaves []verify.LeafFormat `json:"leaves"`
+}
+
+// GetFormats returns the rules of the proof and the leaf formats.
+func (a *App) GetFormats() Formats {
+	r, l := verify.FormatRules()
+	return Formats{Rules: r, Leaves: l}
 }

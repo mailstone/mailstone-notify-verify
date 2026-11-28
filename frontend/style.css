@@ -231,6 +231,11 @@ pre.log { background: #0f172a; color: #e5e7eb; border-radius: var(--radius-sm); 
 .leaf dl { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; font-size: 12.5px; }
 .leaf dt { color: var(--text-tertiary); }
 .leaf dd { word-break: break-all; }
+.leaf pre { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 4px 0 8px; max-height: 220px; overflow: auto; }
+.leaf details { margin-top: 6px; }
+.leaf summary { cursor: pointer; color: var(--accent); font-size: 12.5px; }
+.leaf .leaf-actions { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.leaf .btn { padding: 5px 10px; font-size: 12.5px; }
 
 /* Timeline */
 .timeline { list-style: none; position: relative; margin: 14px 0 0 10px; border-left: 2px solid var(--border); }
@@ -241,7 +246,7 @@ pre.log { background: #0f172a; color: #e5e7eb; border-radius: var(--radius-sm); 
 .timeline .tl-utc { color: var(--text-tertiary); font-size: 12px; margin-left: 8px; }
 .timeline .tl-label { color: var(--text-secondary); }
 .timeline .tl-adv { color: var(--text-tertiary); font-size: 12px; margin-top: 2px; }
-.timeline a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.timeline a, a.link { color: var(--accent); cursor: pointer; text-decoration: underline; }
 
 /* Toast */
 .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 10px 16px; border-radius: var(--radius); font-size: 13.5px; box-shadow: 0 6px 20px rgba(31,43,69,0.25); z-index: 50; max-width: 80vw; display: flex; align-items: center; gap: 12px; }

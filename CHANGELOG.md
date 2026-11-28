@@ -16,6 +16,14 @@ Première version de recette de l'application de bureau, et reprise de la comman
   interface en français et en anglais ; hors ligne sauf Stellar sur demande.
 - `msn-verify` accepte l'archive zip elle-même (`<dir|zip>`, option `--workdir`) et vérifie ce que la synthèse prouve
   seule (cachet du rapport et fichiers nommés).
+- **Dossier technique du destinataire** (mode avancé) : pour chaque feuille de la ligne, ouverture comprise, le texte
+  exact haché, l'empreinte recalculée, l'arbre, l'index, le chemin d'audit, la racine, la feuille de lien, le jeton
+  RFC 3161 en base64 avec ses contrôles, la transaction Stellar ; JSON à copier ou enregistrer ; bloc « Copier pour
+  MailStone Verifier » au format de l'onglet Merkle de l'outil open source.
+- **Export des arbres de la campagne** (JSON) : chaque arbre avec ses feuilles dans l'ordre, sa racine recalculée, son
+  jeton et sa transaction.
+- Bouton vers le guide technique écrit dans l'archive ; panneau « Formats de la preuve » dans À propos.
+- Recherche d'un destinataire : la colonne « Trouvé dans » dit où le texte cherché a été trouvé, surligné.
 - Moteur commun `internal/verify`, partagé par la commande et l'application.
 
 ### Modifié

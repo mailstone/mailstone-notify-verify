@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,5 +169,106 @@ func TestOpenRefusesAnUnknownFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "x.txt"), []byte("x"), 0o644)
 	if _, err := Open(context.Background(), dir, OpenOptions{}); err == nil || !strings.Contains(err.Error(), "ni trees.csv") {
 		t.Fatalf("expected refusal, got %v", err)
+	}
+}
+
+func TestFormatRulesListTheFiveLeaves(t *testing.T) {
+	rules, leaves := FormatRules()
+	if rules.Leaf == "" || rules.Tree == "" || rules.Link == "" || rules.Token == "" || rules.Stellar == "" {
+		t.Fatal("a rule is empty")
+	}
+	kinds := map[string]bool{}
+	for _, l := range leaves {
+		kinds[l.Kind] = true
+		if l.Prefix == "" || len(l.Fields) == 0 {
+			t.Fatalf("leaf format %q incomplete", l.Kind)
+		}
+	}
+	for _, k := range []string{"open", "emission", "delivery", "link", "close"} {
+		if !kinds[k] {
+			t.Fatalf("leaf format %q missing", k)
+		}
+	}
+}
+
+func TestDossierNeedsTheProofArchive(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"rapport.pdf": "%PDF", "resultat.csv": "a;b\n"})
+	w, err := Open(context.Background(), dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.LineDossier(context.Background(), "x"); err != ErrNotProof {
+		t.Fatalf("LineDossier: %v", err)
+	}
+	if _, err := w.TreesExport(context.Background()); err != ErrNotProof {
+		t.Fatalf("TreesExport: %v", err)
+	}
+}
+
+// TestDossierOnARealBundle runs on a real proof archive named by
+// MSNV_REAL_BUNDLE (a folder), skipped otherwise: every leaf of the first
+// line must recompute from its pre-image, and the block prepared for
+// MailStone Verifier must rebuild the root with that tool's rule (sibling
+// LEFT: SHA-256(sibling || current); RIGHT: SHA-256(current || sibling)),
+// implemented here again on purpose.
+func TestDossierOnARealBundle(t *testing.T) {
+	dir := os.Getenv("MSNV_REAL_BUNDLE")
+	if dir == "" {
+		t.Skip("MSNV_REAL_BUNDLE not set")
+	}
+	w, err := Open(context.Background(), dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits, _, err := w.FindLines("@", 1)
+	if err != nil || len(hits) == 0 {
+		t.Fatalf("no line: %v", err)
+	}
+	d, err := w.LineDossier(context.Background(), hits[0].MsID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Leaves) < 2 || d.Guide == "" {
+		t.Fatalf("leaves %d guide %q", len(d.Leaves), d.Guide)
+	}
+	for _, l := range d.Leaves {
+		if sum := sha256.Sum256([]byte(l.Preimage)); hex.EncodeToString(sum[:]) != l.Hash || !l.HashOK {
+			t.Fatalf("%s: pre-image does not hash to %s", l.Kind, l.Hash)
+		}
+		if !l.PathOK || l.Verifier == nil || l.Verifier.RootHash != l.Root {
+			t.Fatalf("%s: path or verifier block", l.Kind)
+		}
+		cur, _ := hex.DecodeString(l.Verifier.Leaves[0].LeafHash)
+		for _, n := range l.Verifier.Leaves[0].MerklePath {
+			sib, _ := hex.DecodeString(n.SiblingHash)
+			var sum [32]byte
+			if n.Position == "LEFT" {
+				sum = sha256.Sum256(append(append([]byte{}, sib...), cur...))
+			} else {
+				sum = sha256.Sum256(append(append([]byte{}, cur...), sib...))
+			}
+			cur = sum[:]
+		}
+		if hex.EncodeToString(cur) != l.Verifier.RootHash {
+			t.Fatalf("%s: the Verifier block does not rebuild the root", l.Kind)
+		}
+		if l.Link != nil {
+			if sum := sha256.Sum256([]byte(l.Link.Preimage)); hex.EncodeToString(sum[:]) != l.Link.Hash {
+				t.Fatalf("%s: link leaf pre-image", l.Kind)
+			}
+		}
+		if l.Token != nil && (!l.Token.CoversRoot || !l.Token.SignatureOK || !l.Token.ChainOK) {
+			t.Fatalf("%s: token %+v", l.Kind, l.Token.Error)
+		}
+	}
+	e, err := w.TreesExport(context.Background())
+	if err != nil || len(e.Trees) == 0 {
+		t.Fatalf("trees export: %v", err)
+	}
+	for _, tr := range e.Trees {
+		if tr.Error != "" || tr.RootRecomputed != tr.Root || len(tr.Leaves) != tr.LeafCount {
+			t.Fatalf("tree %s: %s root %s/%s leaves %d/%d", tr.Name, tr.Error, tr.RootRecomputed, tr.Root, len(tr.Leaves), tr.LeafCount)
+		}
 	}
 }

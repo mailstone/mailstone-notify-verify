@@ -35,13 +35,25 @@ func Hash(prefix string, values []string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FromMap orders the values of a map by the given field names.
-func FromMap(prefix string, fields []string, m map[string]string) string {
+// Preimage is the exact text a leaf hashes: the prefix, then the values,
+// separated by "\n", without a trailing newline. It is what a reader feeds
+// to sha256sum to redo a leaf by hand.
+func Preimage(prefix string, values []string) string {
+	return prefix + "\n" + strings.Join(values, "\n")
+}
+
+// Values orders the values of a map by the given field names.
+func Values(fields []string, m map[string]string) []string {
 	vals := make([]string, len(fields))
 	for i, f := range fields {
 		vals[i] = m[f]
 	}
-	return Hash(prefix, vals)
+	return vals
+}
+
+// FromMap orders the values of a map by the given field names and hashes.
+func FromMap(prefix string, fields []string, m map[string]string) string {
+	return Hash(prefix, Values(fields, m))
 }
 
 // SHA256Hex hashes bytes.

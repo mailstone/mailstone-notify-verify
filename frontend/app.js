@@ -9,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const SOURCE_URL = 'https://github.com/mailstone/mailstone-notify-verify';
 
-const state = { info: null, settings: {}, opened: null, outcome: null, synth: null, line: null, hits: null, timeline: null, busy: false, view: 'verify' };
+const state = { info: null, settings: {}, opened: null, outcome: null, synth: null, line: null, dossier: null, hits: null, timeline: null, busy: false, view: 'verify' };
 const journal = [];
 let logLines = [];
 
@@ -166,8 +166,12 @@ function openSettings() {
 
 async function openAbout() {
     const i = state.info || {};
-    let legal = { license: '', notices: '' };
+    let legal = { license: '', notices: '' }, formats = null;
     try { legal = await Go().GetLegal(); } catch (e) { /* shown without */ }
+    try { formats = await Go().GetFormats(); } catch (e) { /* shown without */ }
+    const formatsHtml = formats ? `<details><summary>${esc(t('adv.formats'))}</summary>
+        <table class="table" style="margin-top:8px"><tbody>${(formats.leaves || []).map((f) => `<tr><td>${esc(t('adv.leaf.' + f.kind))}</td><td class="mono">${esc(f.prefix)}</td><td class="mono">${esc((f.fields || []).join(' '))}</td></tr>`).join('')}</tbody></table>
+        <ul style="margin:10px 0 0 18px;font-size:13px">${Object.values(formats.rules || {}).map((x) => `<li>${esc(x)}</li>`).join('')}</ul></details>` : '';
     openModal(t('about.title'), `
         <div class="about">
             <dl>
@@ -180,6 +184,7 @@ async function openAbout() {
             </dl>
             <details><summary>${esc(t('about.license'))}</summary><pre>${esc(legal.license)}</pre></details>
             <details><summary>${esc(t('about.notices'))}</summary><pre>${esc(legal.notices)}</pre></details>
+            ${formatsHtml}
         </div>`);
     $('about-source').onclick = () => window.runtime.BrowserOpenURL(SOURCE_URL);
 }
@@ -194,7 +199,7 @@ async function openPath(path) {
     $('open-progress').textContent = t('drop.opening');
     try {
         const o = await Go().OpenDeliverable(path);
-        state.opened = o; state.outcome = null; state.synth = null; state.line = null; state.hits = null; state.timeline = null;
+        state.opened = o; state.outcome = null; state.synth = null; state.line = null; state.dossier = null; state.hits = null; state.timeline = null;
         logLines = [];
         journalAdd('open', `${o.path} · ${o.kind === 'preuve' ? t('opened.proof') : t('opened.synthesis')}${o.summary.Campaign ? ' · ' + o.summary.Campaign : ''}`, true);
         renderOpened();
@@ -238,6 +243,7 @@ function renderOpened() {
     facts.push([t('opened.dir'), `<code>${esc(o.dir)}</code>`]);
     $('opened-facts').innerHTML = facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('');
     $('fingerprint-block').hidden = !o.isZip;
+    $('guide-block').hidden = !(isProof && o.hasGuide);
     $('fingerprint-input').value = ''; $('fingerprint-result').textContent = ''; $('fingerprint-result').className = 'fingerprint-result';
     const files = o.files || [];
     $('opened-files-summary').textContent = t('opened.files', { n: fmtNum(files.length) });
@@ -425,6 +431,7 @@ async function verifyLine(id) {
         const r = await Go().VerifyLine(id);
         state.line = r;
         journalAdd('line', `${id} · ${r.ok ? t('lines.ok.title') : t('lines.ko.title')}`, r.ok);
+        try { state.dossier = await Go().LineDossier(id); } catch (e) { state.dossier = null; }
         renderLine();
         $('card-line').hidden = false;
         $('card-line').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -464,19 +471,87 @@ function renderLine() {
     });
     $('line-checks').innerHTML = items.join('');
     $('save-eml').disabled = !(m.Provided && m.Composed && m.OK);
-    $('line-leaves').innerHTML = (r.leaves || []).map((l) => `
+    renderDossier();
+    const keys = Object.keys(row).filter((k) => row[k] !== '').sort();
+    $('line-row').innerHTML = '<tbody>' + keys.map((k) => `<tr><td>${esc(k)}</td><td class="mono">${esc(row[k])}</td></tr>`).join('') + '</tbody>';
+    $('line-trace').textContent = (r.trace || []).join('\n');
+    $('line-command').textContent = r.command || '';
+}
+function leafBlockFallback(l) {
+    return `
         <div class="leaf"><h4>${esc(l.Title)}</h4><dl>
             <dt>${esc(t('leaf.hash'))}</dt><dd><code>${esc(l.Hash)}</code> <span class="${l.HashOK ? 'ok' : 'ko'}">${l.HashOK ? '✓' : '✗'}</span></dd>
             <dt>${esc(t('leaf.tree'))}</dt><dd>${esc(l.Tree)} · ${esc(t('leaf.index'))} ${l.Index}</dd>
             <dt>${esc(t('leaf.root'))}</dt><dd><code>${esc(l.Root)}</code> · ${esc(t('leaf.pathN', { n: (l.Path || []).length }))} <span class="${l.PathOK ? 'ok' : 'ko'}">${l.PathOK ? '✓' : '✗'}</span></dd>
             <dt>${esc(t('leaf.tsa'))}</dt><dd>${esc(l.TSATime || '—')} · ${esc(t('leaf.serial'))} ${esc(l.TSASerial || '—')} · ${esc(l.TSASign || '')} <span class="${l.TSAOK ? 'ok' : 'ko'}">${l.TSAOK ? '✓' : '✗'}</span></dd>
             ${l.Stellar ? `<dt>${esc(t('leaf.stellar'))}</dt><dd><code>${esc(l.Stellar)}</code> · ${esc(t('leaf.ledger', { n: l.Ledger }))} · ${esc(l.StellarOK || '')}</dd>` : ''}
-        </dl></div>`).join('');
-    const keys = Object.keys(row).filter((k) => row[k] !== '').sort();
-    $('line-row').innerHTML = '<tbody>' + keys.map((k) => `<tr><td>${esc(k)}</td><td class="mono">${esc(row[k])}</td></tr>`).join('') + '</tbody>';
-    $('line-trace').textContent = (r.trace || []).join('\n');
-    $('line-command').textContent = r.command || '';
+        </dl></div>`;
 }
+
+async function copyText(text) {
+    try {
+        if (window.runtime && window.runtime.ClipboardSetText) await window.runtime.ClipboardSetText(text);
+        else await navigator.clipboard.writeText(text);
+        toast(t('adv.copied'));
+    } catch (e) { fail(e, t('adv.copyJson')); }
+}
+
+// renderDossier draws the technical dossier of the line: one block per leaf
+// with the exact hashed text, the tree, the path, the link leaf, the token
+// and the anchor, each with its JSON and the block for MailStone Verifier.
+function renderDossier() {
+    const r = state.line, d = state.dossier;
+    if (!r) return;
+    if (!d) {
+        $('line-dossier').innerHTML = '';
+        $('line-leaves').innerHTML = (r.leaves || []).map(leafBlockFallback).join('');
+        return;
+    }
+    const m = d.message || {};
+    $('line-dossier').innerHTML = `<dl class="facts">
+        <dt>${esc(t('line.message.title'))}</dt><dd><code>${esc(m.hash || '—')}</code>${m.rebuilt ? ` · ${esc(m.source)} · ${esc(fmtBytes(m.size))} <span class="${m.ok ? 'ok' : 'ko'}">${m.ok ? '✓' : '✗'}</span>` : ''}</dd>
+        ${d.guide ? `<dt>GUIDE-TECHNIQUE.md</dt><dd><a class="link" id="dossier-guide">${esc(t('adv.openGuide'))}</a></dd>` : ''}
+    </dl>`;
+    const g = $('dossier-guide');
+    if (g) g.onclick = () => Go().OpenGuide().catch((e) => fail(e, t('adv.openGuide')));
+    const ok = (b) => `<span class="${b ? 'ok' : 'ko'}">${b ? '✓' : '✗'}</span>`;
+    $('line-leaves').innerHTML = (d.leaves || []).map((l, i) => {
+        const tok = l.token, st = l.stellar, lk = l.link;
+        return `
+        <div class="leaf" data-i="${i}"><h4>${esc(t('adv.leaf.' + l.kind))} · ${esc(l.tree)} · ${esc(t('leaf.index'))} ${l.index} / ${fmtNum(l.leafCount)}</h4>
+            <div class="muted">${esc(t('adv.preimage'))}</div>
+            <pre>${esc(l.preimage)}</pre>
+            <dl>
+                <dt>${esc(t('leaf.hash'))}</dt><dd><code>${esc(l.hash)}</code> · ${esc(t('leaf.recomputed'))} ${ok(l.hashOk)}</dd>
+                <dt>${esc(t('leaf.root'))}</dt><dd><code>${esc(l.root)}</code> · ${esc(t('leaf.pathN', { n: (l.path || []).length }))} ${ok(l.pathOk)}</dd>
+                ${tok ? `<dt>${esc(t('leaf.tsa'))}</dt><dd>${esc(tok.time || '—')} · ${esc(t('leaf.serial'))} ${esc(tok.serial || '—')} · ${esc(tok.signer || '')} · ${esc(tok.anchor || '')} ${ok(tok.coversRoot && tok.signatureOk && tok.chainOk)}${tok.error ? ` · <span class="ko">${esc(tok.error)}</span>` : ''}</dd>` : ''}
+                ${st ? `<dt>${esc(t('leaf.stellar'))}</dt><dd>${esc(st.network)} · <code>${esc(st.tx)}</code> · ${esc(t('leaf.ledger', { n: st.ledger }))} · memo = ${esc(t('leaf.root')).toLowerCase()}</dd>` : ''}
+                ${l.error ? `<dt>!</dt><dd class="ko">${esc(l.error)}</dd>` : ''}
+            </dl>
+            ${lk ? `<details><summary>${esc(t('adv.linkLeaf'))}</summary><pre>${esc(lk.preimage)}</pre><div class="mono">${esc(lk.hash)}</div></details>` : ''}
+            <details><summary>${esc(t('leaf.path'))}</summary><pre>${esc((l.path || []).map((p, k) => `${k}  ${p.position.padEnd(5)}  ${p.hash}`).join('\n') || '—')}</pre></details>
+            ${tok && tok.base64 ? `<details><summary>${esc(tok.file)} (base64)</summary><pre>${esc(tok.base64)}</pre></details>` : ''}
+            <details><summary>JSON</summary><pre>${esc(JSON.stringify(l, null, 2))}</pre></details>
+            <div class="leaf-actions">
+                <button class="btn btn-secondary" data-copy-leaf="${i}">${esc(t('adv.copyJson'))}</button>
+                <button class="btn btn-secondary" data-copy-verifier="${i}" title="${esc(t('adv.copyVerifierHint'))}">${esc(t('adv.copyVerifier'))}</button>
+            </div>
+        </div>`;
+    }).join('');
+    $('line-leaves').querySelectorAll('[data-copy-leaf]').forEach((b) => { b.onclick = () => copyText(JSON.stringify(d.leaves[Number(b.dataset.copyLeaf)], null, 2)); });
+    $('line-leaves').querySelectorAll('[data-copy-verifier]').forEach((b) => { b.onclick = () => copyText(JSON.stringify(d.leaves[Number(b.dataset.copyVerifier)].verifier, null, 2)); });
+}
+
+async function saveDossier() {
+    if (!state.line) return;
+    try { const p = await Go().SaveLineDossier(state.line.msId, t('dialog.saveJson'), t('filter.json')); journalAdd('saveJson', p, true); toast(t('result.saved', { path: p }), { path: p }); }
+    catch (e) { fail(e, t('journal.a.saveJson')); }
+}
+async function exportTrees() {
+    try { const p = await Go().SaveTreesExport(t('dialog.saveTrees'), t('filter.json')); journalAdd('saveTrees', p, true); toast(t('result.saved', { path: p }), { path: p }); }
+    catch (e) { fail(e, t('journal.a.saveTrees')); }
+}
+
 async function saveLinePDF() {
     try { const p = await Go().SaveLineDocument(t('dialog.saveLine'), t('filter.pdf')); journalAdd('saveLine', p, true); toast(t('result.saved', { path: p }), { path: p }); }
     catch (e) { fail(e, t('journal.a.saveLine')); }
@@ -556,6 +631,10 @@ async function init() {
     $('search-input').onkeydown = (e) => { if (e.key === 'Enter') doSearch(); };
     $('save-line-pdf').onclick = saveLinePDF;
     $('save-eml').onclick = saveEML;
+    $('copy-dossier').onclick = () => { if (state.dossier) copyText(JSON.stringify(state.dossier, null, 2)); };
+    $('save-dossier').onclick = saveDossier;
+    $('export-trees').onclick = exportTrees;
+    $('open-guide').onclick = () => Go().OpenGuide().catch((e) => fail(e, t('adv.openGuide')));
     $('export-journal-txt').onclick = () => exportJournal('txt');
     $('export-journal-json').onclick = () => exportJournal('json');
     document.addEventListener('languagechange', renderAll);

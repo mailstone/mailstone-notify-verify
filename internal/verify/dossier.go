@@ -1,0 +1,374 @@
+package verify
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
+	"github.com/mailstone/mailstone-notify-verify/internal/merklev"
+	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
+	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
+)
+
+// The technical dossier: everything an expert needs to redo the proof of a
+// line by hand, assembled from the bundle. Nothing here is new information
+// (GUIDE-TECHNIQUE.md in every archive gives the same rules): it is the
+// bundle's facts put side by side with what the rules produce from them.
+
+// Rules states, in one sentence each, how the proof is built.
+type Rules struct {
+	Leaf    string `json:"leaf"`
+	Tree    string `json:"tree"`
+	Link    string `json:"link"`
+	Token   string `json:"token"`
+	Stellar string `json:"stellar"`
+}
+
+// FormatRules returns the rules and the five leaf formats.
+func FormatRules() (Rules, []LeafFormat) {
+	r := Rules{
+		Leaf:    "Une feuille est le SHA-256 (hexadécimal) d'un texte UTF-8 : le préfixe, puis les champs dans l'ordre, séparés par un saut de ligne (LF), sans saut de ligne final.",
+		Tree:    "Les feuilles d'un arbre sont rangées par index ; chaque nœud est le SHA-256 des 32 octets du nœud gauche suivis des 32 octets du nœud droit ; un nœud sans voisin est apparié à lui-même ; la racine d'un arbre d'une seule feuille est cette feuille.",
+		Link:    "À l'index 0 de chaque arbre d'émission ou d'acheminement se trouve la feuille de lien : préfixe mailstone-notify/link/v1 et les champs prev_tree_seq, prev_root, prev_tsa_sha256 (SHA-256 du fichier .tsr de l'arbre précédent).",
+		Token:   "Le jeton RFC 3161 de l'arbre horodate sa racine : l'empreinte signée (messageImprint) est la racine, octets bruts ; la signature CMS et la chaîne de certificats se vérifient jusqu'à une autorité reconnue.",
+		Stellar: "La transaction Stellar de l'arbre porte la racine en mémo (MEMO_HASH, 32 octets) ; elle se lit sur tout serveur Horizon ou explorateur public.",
+	}
+	return r, []LeafFormat{
+		{Kind: "open", Prefix: leafv.Open, Fields: leafv.OpenFields},
+		{Kind: "emission", Prefix: leafv.Emission, Fields: leafv.EmissionFields},
+		{Kind: "delivery", Prefix: leafv.Delivery, Fields: leafv.DeliveryFields},
+		{Kind: "link", Prefix: leafv.Link, Fields: leafv.LinkFields},
+		{Kind: "close", Prefix: leafv.Close, Fields: leafv.CloseFields},
+	}
+}
+
+// LeafFormat is the prefix and field order of one leaf kind.
+type LeafFormat struct {
+	Kind   string   `json:"kind"`
+	Prefix string   `json:"prefix"`
+	Fields []string `json:"fields"`
+}
+
+// TokenDossier is the timestamp token of a tree, as read.
+type TokenDossier struct {
+	File          string `json:"file"`
+	SHA256        string `json:"sha256"`
+	Base64        string `json:"base64"`
+	Serial        string `json:"serial,omitempty"`
+	Time          string `json:"time,omitempty"`
+	Signer        string `json:"signer,omitempty"`
+	Issuer        string `json:"issuer,omitempty"`
+	HashAlgo      string `json:"hashAlgo,omitempty"`
+	Imprint       string `json:"imprint,omitempty"`
+	CoversRoot    bool   `json:"coversRoot"`
+	SignatureOK   bool   `json:"signatureOk"`
+	SignatureNote string `json:"signatureNote,omitempty"`
+	ChainOK       bool   `json:"chainOk"`
+	ChainNote     string `json:"chainNote,omitempty"`
+	Anchor        string `json:"anchor,omitempty"`
+	Error         string `json:"error,omitempty"`
+}
+
+// StellarDossier is the anchoring transaction of a tree, as the bundle
+// states it. It is not queried here: the verification of the line does.
+type StellarDossier struct {
+	Network      string `json:"network"`
+	Tx           string `json:"tx"`
+	Ledger       int64  `json:"ledger"`
+	ExpectedMemo string `json:"expectedMemo"` // the root, hexadecimal
+	Time         string `json:"time,omitempty"`
+}
+
+// LinkDossier is the link leaf at index 0 of a tree.
+type LinkDossier struct {
+	PrevTree      string   `json:"prevTree"`
+	PrevTreeSeq   int      `json:"prevTreeSeq"`
+	PrevRoot      string   `json:"prevRoot"`
+	PrevTSASHA256 string   `json:"prevTsaSha256"`
+	Prefix        string   `json:"prefix"`
+	Fields        []string `json:"fields"`
+	Values        []string `json:"values"`
+	Preimage      string   `json:"preimage"`
+	Hash          string   `json:"hash"`
+}
+
+// VerifierBlock is the Merkle block in the format of the "Merkle Verifier"
+// tab of MailStone Verifier, the open-source tool: pasted there with the
+// leaf hash, it rebuilds the root independently of this application.
+type VerifierBlock struct {
+	LeafCount int            `json:"leaf_count"`
+	Leaves    []VerifierLeaf `json:"leaves"`
+	RootHash  string         `json:"root_hash"`
+}
+
+// VerifierLeaf is one leaf of a VerifierBlock.
+type VerifierLeaf struct {
+	EntityID   string         `json:"entity_id"`
+	EntityType string         `json:"entity_type"`
+	LeafHash   string         `json:"leaf_hash"`
+	LeafIndex  int            `json:"leaf_index"`
+	MerklePath []VerifierNode `json:"merkle_path"`
+}
+
+// VerifierNode is one step of the audit path.
+type VerifierNode struct {
+	Level       int    `json:"level"`
+	Position    string `json:"position"`
+	SiblingHash string `json:"sibling_hash"`
+}
+
+// LeafDossier is one leaf of the line, with its tree, token and anchor.
+type LeafDossier struct {
+	Kind           string            `json:"kind"` // open, emission, delivery, correction
+	Prefix         string            `json:"prefix"`
+	Fields         []string          `json:"fields"`
+	Values         []string          `json:"values"`
+	Preimage       string            `json:"preimage"`
+	Hash           string            `json:"hash"`
+	Recomputed     string            `json:"recomputed"`
+	HashOK         bool              `json:"hashOk"`
+	Tree           string            `json:"tree"`
+	Stage          string            `json:"stage"`
+	Seq            int               `json:"seq"`
+	Index          int               `json:"index"`
+	LeafCount      int               `json:"leafCount"`
+	Root           string            `json:"root"`
+	RootRecomputed string            `json:"rootRecomputed"`
+	Path           []merklev.Sibling `json:"path"`
+	PathOK         bool              `json:"pathOk"`
+	Link           *LinkDossier      `json:"link,omitempty"`
+	Token          *TokenDossier     `json:"token,omitempty"`
+	Stellar        *StellarDossier   `json:"stellar,omitempty"`
+	Verifier       *VerifierBlock    `json:"verifier,omitempty"`
+	Error          string            `json:"error,omitempty"`
+}
+
+// MessageDossier is the message of the line.
+type MessageDossier struct {
+	Hash    string          `json:"hash"`
+	Source  string          `json:"source,omitempty"`
+	Rebuilt bool            `json:"rebuilt"`
+	OK      bool            `json:"ok"`
+	Size    int             `json:"size,omitempty"`
+	Pieces  []pdfv.PieceRow `json:"pieces,omitempty"`
+}
+
+// LineDossier is the technical dossier of one line.
+type LineDossier struct {
+	Tool        string         `json:"tool"`
+	Version     string         `json:"version"`
+	GeneratedAt time.Time      `json:"generatedAt"`
+	Bundle      string         `json:"bundle"`
+	Campaign    string         `json:"campaign"`
+	MsID        string         `json:"msId"`
+	Recipient   string         `json:"recipient"`
+	Message     MessageDossier `json:"message"`
+	Leaves      []LeafDossier  `json:"leaves"`
+	Guide       string         `json:"guide,omitempty"`
+	Rules       Rules          `json:"rules"`
+}
+
+// LineDossier assembles the technical dossier of a line.
+func (w *Workspace) LineDossier(ctx context.Context, msID string) (*LineDossier, error) {
+	if w.Kind != Proof {
+		return nil, ErrNotProof
+	}
+	b := w.Bundle
+	var target bundle.Row
+	// Every row is read: the trees of this line need all their leaves.
+	err := b.ForEachRow(func(r bundle.Row) error {
+		b.CheckRow(r)
+		if r["ms_id"] == msID {
+			target = r
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if target == nil {
+		return nil, fmt.Errorf("line %s: %w", msID, ErrLineNotFound)
+	}
+	rules, _ := FormatRules()
+	d := &LineDossier{Tool: Tool, Version: Version, GeneratedAt: time.Now(), Bundle: w.Path, Campaign: b.CampaignID(), MsID: msID,
+		Recipient: target["recipient_email"], Rules: rules, Message: MessageDossier{Hash: target["message_hash"]}}
+	if exists(filepath.Join(w.Dir, "GUIDE-TECHNIQUE.md")) {
+		d.Guide = "GUIDE-TECHNIQUE.md"
+	}
+	if b.MessagesRoot != "" && target["message_hash"] != "" {
+		if m, err := b.Message(target); err == nil {
+			d.Message.Rebuilt, d.Message.Source, d.Message.Size, d.Message.OK = true, m.Source, len(m.Raw), m.OK() && m.SHA256 == target["message_hash"]
+			for _, p := range m.Info.Pieces {
+				d.Message.Pieces = append(d.Message.Pieces, pdfv.PieceRow{Name: p.Name, Size: p.Size, SHA256: p.SHA256, Inline: p.Inline})
+			}
+		}
+	}
+	if b.Opening != nil {
+		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "open", b.Opening.Prefix, b.Opening.Fields, b.Opening.Facts, b.Opening.LeafHash, b.Opening.Tree.Name, "0"))
+	}
+	facts := map[string]string(target)
+	d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "emission", leafv.Emission, leafv.EmissionFields, facts, target["emission_leaf"], target["emission_tree"], target["emission_index"]))
+	if target["delivery_leaf"] != "" {
+		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "delivery", leafv.Delivery, leafv.DeliveryFields, facts, target["delivery_leaf"], target["delivery_tree"], target["delivery_index"]))
+	}
+	if target["correction_leaf"] != "" {
+		m := map[string]string{}
+		for k, v := range target {
+			m[k] = v
+		}
+		m["delivery_status"], m["smtp_code"], m["smtp_response"], m["delivered_at"], m["try_count"], m["provider_event_id"] =
+			target["correction_status"], target["correction_smtp_code"], target["correction_smtp_response"], target["correction_delivered_at"], target["correction_try_count"], target["correction_event_id"]
+		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "correction", leafv.Delivery, leafv.DeliveryFields, m, target["correction_leaf"], target["correction_tree"], target["correction_index"]))
+	}
+	return d, nil
+}
+
+func (w *Workspace) leafDossier(ctx context.Context, msID, kind, prefix string, fields []string, facts map[string]string, hash, tree, index string) LeafDossier {
+	b := w.Bundle
+	values := leafv.Values(fields, facts)
+	l := LeafDossier{Kind: kind, Prefix: prefix, Fields: fields, Values: values, Preimage: leafv.Preimage(prefix, values), Hash: hash, Tree: tree}
+	l.Recomputed = leafv.Hash(prefix, values)
+	l.HashOK = l.Recomputed == hash
+	l.Index, _ = strconv.Atoi(index)
+	t := b.Trees[tree]
+	if t == nil {
+		l.Error = "arbre inconnu : " + tree
+		return l
+	}
+	l.Stage, l.Seq, l.Root = t.Stage, t.Seq, t.Root
+	all, err := b.LeavesOf(t)
+	if err != nil {
+		l.Error = err.Error()
+		return l
+	}
+	l.LeafCount = len(all)
+	l.RootRecomputed, _ = merklev.Root(all)
+	l.Path, _ = merklev.Path(all, l.Index)
+	l.PathOK = l.RootRecomputed == t.Root && merklev.Verify(hash, l.Path, t.Root)
+	if t.Stage == "emission" || t.Stage == "delivery" {
+		prev := b.Trees[t.PrevTree]
+		seq := 0
+		if prev != nil {
+			seq = prev.Seq
+		} else if b.Opening != nil && t.PrevTree == b.Opening.Tree.Name {
+			seq = 1
+		}
+		lv := []string{strconv.Itoa(seq), t.PrevRoot, t.PrevTSASHA}
+		l.Link = &LinkDossier{PrevTree: t.PrevTree, PrevTreeSeq: seq, PrevRoot: t.PrevRoot, PrevTSASHA256: t.PrevTSASHA,
+			Prefix: leafv.Link, Fields: leafv.LinkFields, Values: lv, Preimage: leafv.Preimage(leafv.Link, lv), Hash: all[0]}
+	}
+	if t.TSAFile != "" {
+		tok := &TokenDossier{File: t.TSAFile}
+		if data, err := os.ReadFile(filepath.Join(b.Dir, t.TSAFile)); err != nil {
+			tok.Error = err.Error()
+		} else {
+			tok.SHA256, tok.Base64 = leafv.SHA256Hex(data), base64.StdEncoding.EncodeToString(data)
+			if r, err := tsav.Verify(data, t.Root); err != nil {
+				tok.Error = err.Error()
+			} else {
+				tok.Serial, tok.Time, tok.Signer, tok.Issuer, tok.HashAlgo, tok.Imprint = r.Serial, r.GenTime.Format(time.RFC3339), r.Signer, r.Issuer, r.HashAlgo, r.Imprint
+				tok.CoversRoot, tok.SignatureOK, tok.SignatureNote, tok.ChainOK, tok.ChainNote, tok.Anchor = r.CoversHash, r.SignatureOK, r.SignatureNote, r.ChainOK, r.ChainNote, r.Anchor
+			}
+		}
+		l.Token = tok
+	}
+	if t.StellarTx != "" {
+		l.Stellar = &StellarDossier{Network: t.StellarNet, Tx: t.StellarTx, Ledger: t.StellarLedger, ExpectedMemo: t.Root, Time: t.StellarTime}
+	}
+	nodes := make([]VerifierNode, len(l.Path))
+	for i, p := range l.Path {
+		nodes[i] = VerifierNode{Level: i, Position: p.Position, SiblingHash: p.Hash}
+	}
+	l.Verifier = &VerifierBlock{LeafCount: len(all), RootHash: t.Root, Leaves: []VerifierLeaf{{EntityID: msID, EntityType: kind, LeafHash: hash, LeafIndex: l.Index, MerklePath: nodes}}}
+	return l
+}
+
+// TreeExport is one anchored tree with every leaf, for the export of a
+// campaign's trees.
+type TreeExport struct {
+	Name           string   `json:"name"`
+	Stage          string   `json:"stage"`
+	Seq            int      `json:"seq"`
+	LeafCount      int      `json:"leafCount"`
+	Root           string   `json:"root"`
+	RootRecomputed string   `json:"rootRecomputed"`
+	PrevTree       string   `json:"prevTree,omitempty"`
+	PrevRoot       string   `json:"prevRoot,omitempty"`
+	PrevTSASHA256  string   `json:"prevTsaSha256,omitempty"`
+	TSAFile        string   `json:"tsaFile,omitempty"`
+	TSASHA256      string   `json:"tsaSha256,omitempty"`
+	TSAProvider    string   `json:"tsaProvider,omitempty"`
+	TSASerial      string   `json:"tsaSerial,omitempty"`
+	TSATime        string   `json:"tsaTime,omitempty"`
+	TSABase64      string   `json:"tsaBase64,omitempty"`
+	StellarNetwork string   `json:"stellarNetwork,omitempty"`
+	StellarTx      string   `json:"stellarTx,omitempty"`
+	StellarLedger  int64    `json:"stellarLedger,omitempty"`
+	Status         string   `json:"status,omitempty"`
+	Leaves         []string `json:"leaves"` // by index; index 0 is the link leaf of an emission or delivery tree
+	Error          string   `json:"error,omitempty"`
+}
+
+// TreesExport is the export of every tree of the campaign.
+type TreesExport struct {
+	Tool        string       `json:"tool"`
+	Version     string       `json:"version"`
+	GeneratedAt time.Time    `json:"generatedAt"`
+	Bundle      string       `json:"bundle"`
+	Campaign    string       `json:"campaign"`
+	Trees       []TreeExport `json:"trees"`
+	Rules       Rules        `json:"rules"`
+}
+
+// TreesExport assembles every tree of the campaign with its leaves, token
+// and anchor, in the order of the tokens.
+func (w *Workspace) TreesExport(ctx context.Context) (*TreesExport, error) {
+	if w.Kind != Proof {
+		return nil, ErrNotProof
+	}
+	b := w.Bundle
+	if err := b.ForEachRow(func(r bundle.Row) error { b.CheckRow(r); return ctx.Err() }); err != nil {
+		return nil, err
+	}
+	rules, _ := FormatRules()
+	out := &TreesExport{Tool: Tool, Version: Version, GeneratedAt: time.Now(), Bundle: w.Path, Campaign: b.CampaignID(), Rules: rules}
+	for _, t := range b.Trees {
+		e := TreeExport{Name: t.Name, Stage: t.Stage, Seq: t.Seq, LeafCount: t.LeafCount, Root: t.Root, PrevTree: t.PrevTree, PrevRoot: t.PrevRoot, PrevTSASHA256: t.PrevTSASHA,
+			TSAFile: t.TSAFile, TSASHA256: t.TSASHA, TSAProvider: t.TSAProvider, TSASerial: t.TSASerial, TSATime: t.TSATime,
+			StellarNetwork: t.StellarNet, StellarTx: t.StellarTx, StellarLedger: t.StellarLedger, Status: t.Status}
+		if leaves, err := b.LeavesOf(t); err != nil {
+			e.Error = err.Error()
+		} else {
+			e.Leaves = leaves
+			e.LeafCount = len(leaves)
+			e.RootRecomputed, _ = merklev.Root(leaves)
+		}
+		if t.TSAFile != "" {
+			if data, err := os.ReadFile(filepath.Join(b.Dir, t.TSAFile)); err == nil {
+				e.TSABase64 = base64.StdEncoding.EncodeToString(data)
+				if e.TSASHA256 == "" {
+					e.TSASHA256 = leafv.SHA256Hex(data)
+				}
+			}
+		}
+		out.Trees = append(out.Trees, e)
+	}
+	sort.Slice(out.Trees, func(i, j int) bool {
+		if out.Trees[i].TSATime != out.Trees[j].TSATime {
+			return out.Trees[i].TSATime < out.Trees[j].TSATime
+		}
+		return out.Trees[i].Seq < out.Trees[j].Seq
+	})
+	if len(out.Trees) == 0 {
+		return nil, errors.New("aucun arbre")
+	}
+	return out, nil
+}
