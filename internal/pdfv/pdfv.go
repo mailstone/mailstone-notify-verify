@@ -1,0 +1,572 @@
+// Package pdfv writes the two documents msn-verify leaves behind: the
+// procès-verbal of a whole-bundle verification, and the proof document of
+// one line. Both record where, when, by whom and on which exact files
+// (SHA-256) the tool ran, so that an execution can be kept as evidence.
+package pdfv
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/go-pdf/fpdf"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/merklev"
+)
+
+// Execution describes one run of the tool.
+type Execution struct {
+	Tool, Version, Host, User, Dir, Command string
+	Started, Finished                       time.Time
+	Stellar                                 bool
+	Horizon                                 string
+}
+
+// FileRow is a verified file and its hash.
+type FileRow struct {
+	Name   string
+	Size   int64
+	SHA256 string
+}
+
+// TreeRow is the outcome of one tree.
+type TreeRow struct {
+	Name                            string
+	Leaves                          int
+	Root                            string
+	RootOK                          bool
+	TSAProvider, TSASerial, TSATime string
+	TokenNote                       string
+	TokenOK                         bool
+	TokenAnchor                     string // trust anchor the chain was verified up to
+	StellarTx                       string
+	StellarLedger                   int64
+	StellarNote                     string
+}
+
+// SealRow describes the electronic seal of the report.
+type SealRow struct {
+	Present    bool
+	OK         bool
+	Signer     string // subject of the seal certificate
+	Issuer     string
+	SignedAt   string // from the embedded timestamp token
+	Note       string
+	FilesNamed int // files named under the seal and compared to the bundle
+}
+
+// BundleDoc is the content of the procès-verbal of a bundle verification.
+type BundleDoc struct {
+	Campaign                   string
+	Seal                       SealRow
+	Exec                       Execution
+	Lines, LinesOK, LinesKO    int
+	Trees, TreesOK, TreesKO    int
+	Tokens, TokensOK, TokensKO int
+	Stellar, StellarOK         int
+	ClosingChecked, ClosingOK  bool
+	// Messages: the lines that carry a message, when the messages archive
+	// was at hand (MessagesChecked); Received: the files of recu/.
+	MessagesChecked                                  bool
+	Messages, MessagesOK, MessagesKO, MessagesAbsent int
+	ReceivedChecked, ReceivedOK                      bool
+	Problems                                         []string
+	TreeRows                                         []TreeRow
+	Files                                            []FileRow
+	OK                                               bool
+}
+
+// Leaf is one verified leaf of a line.
+type Leaf struct {
+	Title     string
+	Fields    []string
+	Facts     map[string]string
+	Hash      string
+	Tree      string
+	Index     int
+	Root      string
+	Path      []merklev.Sibling
+	PathOK    bool
+	TSATime   string
+	TSASign   string
+	TSASerial string
+	TSAOK     bool
+	Stellar   string
+	Ledger    int64
+	StellarOK string
+}
+
+// PieceRow is one file carried by the message of a line: attached, or
+// displayed in the body (Inline).
+type PieceRow struct {
+	Name   string
+	Size   int64
+	SHA256 string
+	Inline bool
+}
+
+// MessageDoc is what was found about the message of a line.
+type MessageDoc struct {
+	Provided bool   // the messages archive was at hand
+	Composed bool   // the line carries a message_hash (a message was composed)
+	Source   string // the delivered file the message was rebuilt from
+	Written  string // where the exact message was written
+	Size     int
+	SHA256   string // of the rebuilt message
+	Expected string // message_hash of the proof file
+	OK       bool
+	To       string
+	Pieces   []PieceRow
+	Problems []string
+}
+
+// LineDoc is the content of the proof document of one line.
+type LineDoc struct {
+	MsID, Campaign string
+	Exec           Execution
+	Message        MessageDoc
+	Leaves         []Leaf
+	Verdict        string
+	OK             bool
+	Files          []FileRow
+}
+
+var (
+	navy   = [3]int{48, 65, 101}
+	ink    = [3]int{31, 41, 55}
+	muted  = [3]int{107, 114, 128}
+	line   = [3]int{229, 231, 235}
+	fill   = [3]int{243, 244, 246}
+	okInk  = [3]int{22, 101, 52}
+	okFill = [3]int{220, 245, 230}
+	koInk  = [3]int{153, 27, 27}
+	koFill = [3]int{253, 226, 225}
+)
+
+type doc struct {
+	pdf *fpdf.Fpdf
+	tr  func(string) string
+}
+
+func newDoc(title string) *doc {
+	pdf := fpdf.New("P", "mm", "A4", "")
+	pdf.SetTitle(title, true)
+	pdf.SetMargins(18, 16, 18)
+	pdf.SetAutoPageBreak(true, 16)
+	d := &doc{pdf: pdf, tr: pdf.UnicodeTranslatorFromDescriptor("")}
+	pdf.SetFooterFunc(func() {
+		pdf.SetY(-11)
+		d.font("", 7, muted)
+		pdf.CellFormat(87, 5, d.tr(title), "", 0, "L", false, 0, "")
+		pdf.CellFormat(87, 5, d.tr(fmt.Sprintf("page %d", pdf.PageNo())), "", 0, "R", false, 0, "")
+	})
+	pdf.AddPage()
+	return d
+}
+
+// WriteBundle renders the procès-verbal.
+func WriteBundle(path string, b BundleDoc) error {
+	d := newDoc("msn-verify · procès-verbal de vérification · " + short(b.Campaign, 8))
+	pdf := d.pdf
+	d.font("B", 16, navy)
+	pdf.CellFormat(0, 9, d.tr("Procès-verbal de vérification d'un relevé de preuve"), "", 1, "L", false, 0, "")
+	d.font("", 9, muted)
+	pdf.CellFormat(0, 5, d.tr(fmt.Sprintf("Campagne %s · %s %s · %s", b.Campaign, b.Exec.Tool, b.Exec.Version, b.Exec.Finished.Format("02/01/2006 15:04:05 MST"))), "", 1, "L", false, 0, "")
+	pdf.Ln(2)
+	if b.OK {
+		stellar := ""
+		if b.Exec.Stellar {
+			stellar = fmt.Sprintf(", %d transactions Stellar confirmées", b.StellarOK)
+		}
+		messages := ""
+		if b.MessagesChecked {
+			messages = fmt.Sprintf("%s messages reconstitués, ", n(b.MessagesOK))
+		}
+		d.band(true, fmt.Sprintf("CONFORME : %s%s lignes, %d arbres, %d jetons d'horodatage%s", messages, n(b.LinesOK), b.TreesOK, b.TokensOK, stellar))
+	} else {
+		d.band(false, fmt.Sprintf("NON CONFORME : %s lignes en échec, %s messages en échec ou absents, %d arbres en échec, %d jetons en échec, %d anomalies listées", n(b.LinesKO), n(b.MessagesKO+b.MessagesAbsent), b.TreesKO, b.TokensKO, len(b.Problems)))
+	}
+
+	d.h2("Exécution")
+	d.execution(b.Exec)
+
+	d.h2("Résultats")
+	w := []float64{84, 30, 30, 30}
+	d.head(w, []string{"Contrôle", "Vérifiés", "Conformes", "En échec"})
+	d.row(w, []string{"Lignes : feuilles recalculées, place dans l'arbre", n(b.Lines), n(b.LinesOK), n(b.LinesKO)}, b.LinesKO > 0)
+	d.row(w, []string{"Arbres : racines reconstruites, chaînage", n(b.Trees), n(b.TreesOK), n(b.TreesKO)}, b.TreesKO > 0)
+	d.row(w, []string{"Jetons RFC 3161 : signature, racine couverte, autorité reconnue", n(b.Tokens), n(b.TokensOK), n(b.TokensKO)}, b.TokensKO > 0)
+	if b.Exec.Stellar {
+		d.row(w, []string{"Transactions Stellar : existence, succès, mémo = racine", n(b.Stellar), n(b.StellarOK), n(b.Stellar - b.StellarOK)}, b.Stellar != b.StellarOK)
+	} else {
+		d.row(w, []string{"Transactions Stellar", "non interrogées", "-", "-"}, false)
+	}
+	if b.ClosingChecked {
+		s := "vérifiées"
+		if !b.ClosingOK {
+			s = "EN ÉCHEC"
+		}
+		d.row(w, []string{"Ouverture et clôture : feuilles, empreintes des fichiers livrés", "", s, ""}, !b.ClosingOK)
+	}
+	if b.MessagesChecked {
+		d.row(w, []string{"Messages : reconstitués, empreinte = message_hash, destinataire, pièces", n(b.Messages), n(b.MessagesOK), n(b.MessagesKO + b.MessagesAbsent)}, b.MessagesKO+b.MessagesAbsent > 0)
+	} else {
+		d.row(w, []string{"Messages", "non fournis", "-", "-"}, false)
+	}
+	if b.ReceivedChecked {
+		s := "vérifiés"
+		if !b.ReceivedOK {
+			s = "EN ÉCHEC"
+		}
+		d.row(w, []string{"Fichiers reçus (recu/, pieces.csv) contre la feuille d'ouverture", "", s, ""}, !b.ReceivedOK)
+	}
+	if b.Seal.Present {
+		s := "valide"
+		if !b.Seal.OK {
+			s = "EN ÉCHEC"
+		}
+		d.row(w, []string{"Cachet électronique du rapport : signature, horodatage, fichiers nommés", n(b.Seal.FilesNamed), s, ""}, !b.Seal.OK)
+	} else {
+		d.row(w, []string{"Cachet électronique du rapport", "absent", "-", "-"}, false)
+	}
+	pdf.Ln(3)
+
+	if b.Seal.Present {
+		d.h2("Cachet du rapport")
+		d.kv("Cachet", b.Seal.Signer)
+		d.kv("Émetteur du certificat", b.Seal.Issuer)
+		d.kv("Horodaté le (jeton incorporé, UTC)", b.Seal.SignedAt)
+		d.kv("Constat", b.Seal.Note)
+		pdf.Ln(3)
+	}
+
+	if len(b.Problems) > 0 {
+		d.h2("Anomalies")
+		d.font("", 8.5, koInk)
+		for _, p := range b.Problems {
+			pdf.MultiCell(0, 4.5, d.tr("• "+p), "", "L", false)
+		}
+		pdf.Ln(3)
+	}
+
+	if len(b.TreeRows) > 0 {
+		d.h2("Arbres")
+		w := []float64{22, 14, 30, 54, 54}
+		headers := []string{"Arbre", "Feuilles", "Racine", "Horodatage UTC · autorité · n°", "Transaction Stellar · ledger · état"}
+		d.head(w, headers)
+		for _, t := range b.TreeRows {
+			d.treeRow(w, headers, t)
+		}
+		if anchors := tokenAnchors(b.TreeRows); len(anchors) > 0 {
+			pdf.Ln(1)
+			d.font("I", 8, muted)
+			pdf.MultiCell(0, 4.5, d.tr("Autorité d'horodatage : la chaîne de certification de chaque jeton a été vérifiée jusqu'à "+strings.Join(anchors, ", ")+" (ancre de confiance embarquée dans l'outil, issue de la liste de confiance européenne eIDAS)."), "", "L", false)
+		}
+		pdf.Ln(3)
+	}
+
+	d.files(b.Files, "Fichiers vérifiés (empreintes SHA-256)")
+	d.note("Ce procès-verbal est écrit par msn-verify à la fin de son exécution. Il ne porte aucun cachet : il atteste de ce que l'outil a constaté, à l'instant indiqué, sur les fichiers dont les empreintes figurent ci-dessus. " +
+		"À conserver avec l'archive vérifiée. Tout tiers peut refaire la même vérification avec le même outil ou à la main (voir GUIDE-TECHNIQUE.md dans l'archive de preuve).")
+	return pdf.OutputFileAndClose(path)
+}
+
+// WriteLine renders the proof document of one line.
+func WriteLine(path string, l LineDoc) error {
+	d := newDoc("msn-verify · preuve d'envoi et d'acheminement · " + l.MsID)
+	pdf := d.pdf
+	d.font("B", 16, navy)
+	pdf.CellFormat(0, 9, d.tr("Preuve d'envoi et d'acheminement"), "", 1, "L", false, 0, "")
+	d.font("", 9, muted)
+	pdf.CellFormat(0, 5, d.tr(fmt.Sprintf("Ligne %s · campagne %s · %s %s · %s", l.MsID, l.Campaign, l.Exec.Tool, l.Exec.Version, l.Exec.Finished.Format("02/01/2006 15:04:05 MST"))), "", 1, "L", false, 0, "")
+	pdf.Ln(2)
+	d.band(l.OK, l.Verdict)
+
+	d.h2("Exécution")
+	d.execution(l.Exec)
+
+	d.h2("Message")
+	switch m := l.Message; {
+	case !m.Composed:
+		d.kv("message", "aucun : la ligne a été écartée avant l'envoi, rien n'a été composé")
+	case !m.Provided:
+		d.kv("message", "non fourni à l'outil (archive des messages absente du dossier)")
+		d.kv("message_hash", m.Expected+" (pris tel qu'inscrit dans preuve.csv)")
+	default:
+		d.kv("reconstitué depuis", m.Source)
+		if m.Written != "" {
+			d.kv("message exact écrit dans", m.Written)
+		}
+		d.kv("taille", fmt.Sprintf("%s octets", n(m.Size)))
+		d.kv("SHA-256 du message", m.SHA256)
+		d.kv("message_hash (preuve.csv)", m.Expected)
+		d.kv("empreinte identique", yesno(m.SHA256 == m.Expected))
+		d.kv("destinataire (To)", m.To)
+		for i, p := range m.Pieces {
+			kind := "pièce jointe"
+			if p.Inline {
+				kind = "image intégrée"
+			}
+			d.kv(fmt.Sprintf("%s %d", kind, i+1), fmt.Sprintf("%s · %s octets · %s", p.Name, n64(p.Size), p.SHA256))
+		}
+		d.kv("message conforme à la ligne", yesno(m.OK))
+		for _, p := range m.Problems {
+			d.kv("écart", p)
+		}
+	}
+	pdf.Ln(2)
+
+	for _, lf := range l.Leaves {
+		d.h2(lf.Title)
+		for _, f := range lf.Fields {
+			d.kv(f, lf.Facts[f])
+		}
+		d.kv("feuille (SHA-256)", lf.Hash)
+		d.kv("arbre · index", fmt.Sprintf("%s · %d", lf.Tree, lf.Index))
+		for i, s := range lf.Path {
+			d.kv(fmt.Sprintf("chemin %d (%s)", i+1, s.Position), s.Hash)
+		}
+		d.kv("racine", lf.Root)
+		d.kv("chemin recalculé", yesno(lf.PathOK))
+		d.kv("horodatage", fmt.Sprintf("%s · série %s · %s", lf.TSATime, lf.TSASerial, lf.TSASign))
+		d.kv("jeton couvre la racine", yesno(lf.TSAOK))
+		if lf.Stellar != "" {
+			d.kv("transaction Stellar", fmt.Sprintf("%s · ledger %d · %s", lf.Stellar, lf.Ledger, lf.StellarOK))
+		}
+		pdf.Ln(2)
+	}
+
+	d.files(l.Files, "Fichiers utilisés (empreintes SHA-256)")
+	d.note("Le message est reconstitué depuis l'archive des messages ; son SHA-256 est le champ message_hash de la feuille d'émission. " +
+		"Chaque feuille est le SHA-256 de son préfixe et de ses champs séparés par un saut de ligne ; la racine se reconstruit par SHA-256(gauche || droite) " +
+		"le long du chemin ; le jeton RFC 3161 horodate la racine ; la transaction Stellar la porte en mémo. Tout se recalcule sans dépendre de l'émetteur de la campagne ni de son opérateur. " +
+		"Ce document est écrit par msn-verify à la fin de son exécution et ne porte aucun cachet.")
+	return pdf.OutputFileAndClose(path)
+}
+
+// ---------------------------------------------------------------- helpers
+
+func (d *doc) execution(e Execution) {
+	d.kv("début", e.Started.Format("02/01/2006 15:04:05 MST")+" ("+e.Started.UTC().Format("2006-01-02T15:04:05Z")+")")
+	d.kv("fin", e.Finished.Format("02/01/2006 15:04:05 MST")+fmt.Sprintf(" · durée %s", e.Finished.Sub(e.Started).Round(time.Millisecond)))
+	d.kv("outil", e.Tool+" "+e.Version)
+	d.kv("machine · utilisateur", e.Host+" · "+e.User)
+	d.kv("dossier vérifié", e.Dir)
+	d.kv("commande", e.Command)
+	if e.Stellar {
+		d.kv("Stellar", "interrogé via "+e.Horizon)
+	} else {
+		d.kv("Stellar", "non interrogé (option --stellar absente)")
+	}
+	d.pdf.Ln(3)
+}
+
+func (d *doc) files(files []FileRow, title string) {
+	if len(files) == 0 {
+		return
+	}
+	d.h2(title)
+	w := []float64{52, 18, 104}
+	d.head(w, []string{"Fichier", "Octets", "SHA-256"})
+	for i, f := range files {
+		d.font("", 8, ink)
+		d.pdf.SetFillColor(fill[0], fill[1], fill[2])
+		d.pdf.CellFormat(w[0], 5, d.tr(short(f.Name, 34)), "", 0, "L", i%2 == 1, 0, "")
+		d.pdf.CellFormat(w[1], 5, d.tr(n64(f.Size)), "", 0, "R", i%2 == 1, 0, "")
+		d.pdf.SetFont("Courier", "", 7)
+		d.pdf.CellFormat(w[2], 5, "  "+f.SHA256, "", 1, "L", i%2 == 1, 0, "")
+	}
+	d.pdf.Ln(3)
+}
+
+func (d *doc) band(ok bool, text string) {
+	if ok {
+		d.pdf.SetFillColor(okFill[0], okFill[1], okFill[2])
+		d.font("B", 10, okInk)
+	} else {
+		d.pdf.SetFillColor(koFill[0], koFill[1], koFill[2])
+		d.font("B", 10, koInk)
+	}
+	d.pdf.MultiCell(0, 6, d.tr("  "+text), "", "L", true)
+	d.pdf.Ln(3)
+}
+
+// h2 opens a section; a heading never stands alone at the foot of a page.
+func (d *doc) h2(s string) {
+	if _, ph := d.pdf.GetPageSize(); d.pdf.GetY()+24 > ph-16 {
+		d.pdf.AddPage()
+	}
+	d.font("B", 8.5, navy)
+	d.pdf.CellFormat(0, 5, d.tr(strings.ToUpper(s)), "", 1, "L", false, 0, "")
+	d.pdf.Ln(1)
+}
+
+func (d *doc) kv(k, v string) {
+	d.font("", 8, muted)
+	d.pdf.CellFormat(45, 4.5, d.tr(k), "", 0, "L", false, 0, "")
+	d.pdf.SetFont("Courier", "", 8)
+	d.pdf.SetTextColor(ink[0], ink[1], ink[2])
+	d.pdf.MultiCell(0, 4.5, d.tr(v), "", "L", false)
+}
+
+func (d *doc) head(w []float64, cells []string) {
+	d.font("B", 7.5, muted)
+	d.pdf.SetDrawColor(line[0], line[1], line[2])
+	for i, c := range cells {
+		align := "L"
+		if i > 0 && len(cells) <= 4 {
+			align = "R"
+		}
+		d.pdf.CellFormat(w[i], 5, d.tr(strings.ToUpper(c)), "B", 0, align, false, 0, "")
+	}
+	d.pdf.Ln(5)
+}
+
+func (d *doc) row(w []float64, cells []string, bad bool) {
+	if bad {
+		d.pdf.SetFillColor(koFill[0], koFill[1], koFill[2])
+		d.font("", 8.5, koInk)
+	} else {
+		d.pdf.SetFillColor(fill[0], fill[1], fill[2])
+		d.font("", 8.5, ink)
+	}
+	for i, c := range cells {
+		align := "L"
+		if i > 0 && len(cells) <= 4 {
+			align = "R"
+		}
+		d.pdf.CellFormat(w[i], 5.5, d.tr(c), "", 0, align, bad, 0, "")
+	}
+	d.pdf.Ln(5.5)
+}
+
+// rowSmall is a table row in a smaller font, for wide tables.
+// treeRow writes one tree on two lines: the facts on the first (leaves, root,
+// instant of the timestamp, transaction and ledger), their provenance under
+// them (authority and token number, state of the transaction). Nothing runs
+// into the next column: what does not fit wraps. A row never splits across
+// pages; the header is repeated on a new page.
+func (d *doc) treeRow(w []float64, headers []string, t TreeRow) {
+	pdf := d.pdf
+	bad := !t.RootOK || !t.TokenOK
+	if _, ph := pdf.GetPageSize(); pdf.GetY()+12 > ph-16 {
+		pdf.AddPage()
+		d.head(w, headers)
+	}
+	root := short(t.Root, 12)
+	if !t.RootOK {
+		root += " ✗"
+	}
+	when := "-"
+	if t.TSATime != "" {
+		when = strings.NewReplacer("T", " ", "Z", " UTC").Replace(t.TSATime)
+	}
+	who := strings.TrimSpace(t.TSAProvider + " · n° " + t.TSASerial)
+	if t.TSAProvider == "" && t.TSASerial == "" {
+		who = ""
+	}
+	if !t.TokenOK {
+		who = strings.TrimSpace(who + "\n✗ " + t.TokenNote)
+	}
+	tx, state := "-", ""
+	if t.StellarTx != "" {
+		tx = short(t.StellarTx, 12)
+		if t.StellarLedger > 0 {
+			tx += fmt.Sprintf(" · ledger %d", t.StellarLedger)
+		}
+		state = t.StellarNote
+	}
+
+	if bad {
+		pdf.SetFillColor(koFill[0], koFill[1], koFill[2])
+		d.font("", 7.5, koInk)
+	} else {
+		pdf.SetFillColor(fill[0], fill[1], fill[2])
+		d.font("", 7.5, ink)
+	}
+	x0, y0 := pdf.GetX(), pdf.GetY()
+	for i, c := range []string{t.Name, n(t.Leaves), root, when, tx} {
+		align := "L"
+		if i == 1 {
+			align = "R"
+		}
+		pdf.CellFormat(w[i], 5, d.tr(c), "", 0, align, bad, 0, "")
+	}
+	pdf.Ln(5)
+
+	if bad {
+		d.font("", 7, koInk)
+	} else {
+		d.font("", 7, muted)
+	}
+	x := x0 + w[0] + w[1] + w[2]
+	pdf.SetXY(x, y0+5)
+	pdf.MultiCell(w[3], 3.8, d.tr(who), "", "L", false)
+	y1 := pdf.GetY()
+	pdf.SetXY(x+w[3], y0+5)
+	pdf.MultiCell(w[4], 3.8, d.tr(state), "", "L", false)
+	if pdf.GetY() < y1 {
+		pdf.SetY(y1)
+	}
+	pdf.SetX(x0)
+	pdf.Ln(1.2)
+}
+
+// tokenAnchors lists, in first-seen order, the trust anchors the valid
+// tokens were verified up to; a token without one (invalid, or verified
+// without anchors) names nothing.
+func tokenAnchors(rows []TreeRow) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range rows {
+		if !t.TokenOK || t.TokenAnchor == "" || seen[t.TokenAnchor] {
+			continue
+		}
+		seen[t.TokenAnchor] = true
+		out = append(out, t.TokenAnchor)
+	}
+	return out
+}
+
+func (d *doc) note(s string) {
+	d.pdf.Ln(2)
+	d.font("I", 7, muted)
+	d.pdf.MultiCell(0, 4, d.tr(s), "", "L", false)
+}
+
+func (d *doc) font(style string, size float64, c [3]int) {
+	d.pdf.SetFont("Helvetica", style, size)
+	d.pdf.SetTextColor(c[0], c[1], c[2])
+}
+
+// n and n64 format counts the French way, with a no-break space every three digits.
+func n(i int) string { return n64(int64(i)) }
+
+func n64(i int64) string {
+	s := fmt.Sprint(i)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	for k, r := range s {
+		if k > 0 && (len(s)-k)%3 == 0 {
+			b.WriteString("\u00a0")
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func short(s string, k int) string {
+	if len(s) > k {
+		return s[:k] + "…"
+	}
+	return s
+}
+
+func yesno(b bool) string {
+	if b {
+		return "oui"
+	}
+	return "NON"
+}

@@ -1,0 +1,6 @@
+/build/bin/
+/dist/
+/.tools/
+/.cache/
+msn-verify-*.pdf
+msn-verify-*.eml
