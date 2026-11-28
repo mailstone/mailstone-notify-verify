@@ -1,0 +1,135 @@
+package verify
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
+)
+
+// BundleResult is the outcome of the verification of a proof archive.
+type BundleResult struct {
+	Report   *bundle.Report
+	Doc      pdfv.BundleDoc // the procès-verbal, ready to write
+	Started  time.Time
+	Finished time.Time
+	// Summary is the account of the verification, one line per subject
+	// (messages, received files, lines, trees, tokens, Stellar, seal, notes,
+	// problems, verdict): what the command prints.
+	Summary []string
+}
+
+// OK reports whether everything checked.
+func (r *BundleResult) OK() bool { return r.Report.OK() }
+
+// VerifyBundle runs every check of the proof archive and prepares the
+// procès-verbal. The progress callback receives the messages of the checks.
+// When the file hashes of the procès-verbal cannot be computed, the result
+// still carries the report and the summary, with the error.
+func (w *Workspace) VerifyBundle(ctx context.Context, opts Options, progress Progress) (*BundleResult, error) {
+	if w.Kind != Proof {
+		return nil, ErrNotProof
+	}
+	started := time.Now()
+	horizon := w.horizon(opts)
+	b := w.Bundle
+	rep, err := b.Verify(ctx, opts.Stellar, horizon, func(s string) { progress.emit(Event{Step: "verify", Message: s}) })
+	if err != nil {
+		return nil, err
+	}
+	res := &BundleResult{Report: rep, Started: started, Summary: bundleSummary(rep, opts.Stellar)}
+	files, err := b.FileHashes()
+	if err != nil {
+		return res, fmt.Errorf("procès-verbal: %w", err)
+	}
+	res.Finished = time.Now()
+	res.Doc = bundleDoc(b, rep, files, execution(b.Dir, started, res.Finished, opts, horizon))
+	return res, nil
+}
+
+// WriteProcesVerbal writes the procès-verbal of a verification.
+func (r *BundleResult) WriteProcesVerbal(path string) error {
+	return pdfv.WriteBundle(path, r.Doc)
+}
+
+// DefaultProcesVerbalName is the file written when the caller names none.
+func (r *BundleResult) DefaultProcesVerbalName() string {
+	return DefaultOutName(Short8(r.Doc.Campaign), r.Started, "pdf")
+}
+
+func bundleSummary(rep *bundle.Report, withStellar bool) []string {
+	var out []string
+	if rep.MessagesChecked {
+		out = append(out, fmt.Sprintf("messages %d reconstitués · %d conformes à leur ligne · %d non conformes · %d absents", rep.Messages, rep.MessagesOK, rep.MessagesKO, rep.MessagesAbsent))
+	} else {
+		out = append(out, "messages non fournis (archive des messages absente du dossier) : les empreintes message_hash sont prises telles quelles")
+	}
+	if rep.ReceivedChecked {
+		state := "conformes à la feuille d'ouverture"
+		if !rep.ReceivedOK {
+			state = "NON CONFORMES à la feuille d'ouverture"
+		}
+		out = append(out, "reçus    fichiers de recu/ et pieces.csv "+state)
+	}
+	out = append(out, fmt.Sprintf("lignes   %d vérifiées · %d conformes · %d non conformes", rep.Lines, rep.LinesOK, rep.LinesKO))
+	out = append(out, fmt.Sprintf("arbres   %d · %d racines reconstruites · %d en échec", rep.Trees, rep.TreesOK, rep.TreesKO))
+	out = append(out, fmt.Sprintf("jetons   %d · %d valides et couvrant leur racine · %d en échec", rep.Tokens, rep.TokensOK, rep.TokensKO))
+	if withStellar {
+		out = append(out, fmt.Sprintf("stellar  %d transactions · %d confirmées avec le bon mémo", rep.Stellar, rep.StellarOK))
+	}
+	if rep.Seal != nil && rep.Seal.Signed {
+		state := "valide"
+		if !rep.SealOK {
+			state = "EN ÉCHEC"
+		}
+		when := "sans jeton d'horodatage"
+		if t := rep.Seal.SignedAt(); !t.IsZero() {
+			when = "horodaté le " + t.Format("2006-01-02 15:04:05 UTC")
+		}
+		out = append(out, fmt.Sprintf("cachet   rapport.pdf cacheté par « %s » (%s), %s, %d fichiers nommés sous le cachet · %s", rep.Seal.Signer, rep.Seal.Issuer, when, rep.SealFiles, state))
+	} else if rep.Seal != nil {
+		out = append(out, "cachet   rapport.pdf sans cachet électronique")
+	}
+	for _, n := range rep.Notes {
+		out = append(out, "  · "+n)
+	}
+	for _, p := range rep.Problems {
+		out = append(out, "  ✗ "+p)
+	}
+	if rep.OK() {
+		out = append(out, "VERDICT  conforme")
+	} else {
+		out = append(out, "VERDICT  NON CONFORME")
+	}
+	return out
+}
+
+func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, exec pdfv.Execution) pdfv.BundleDoc {
+	doc := pdfv.BundleDoc{Campaign: b.CampaignID(), Exec: exec,
+		Lines: rep.Lines, LinesOK: rep.LinesOK, LinesKO: rep.LinesKO, Trees: rep.Trees, TreesOK: rep.TreesOK, TreesKO: rep.TreesKO,
+		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
+		ClosingChecked: b.Closing != nil, ClosingOK: rep.ClosingOK, Problems: rep.Problems, OK: rep.OK(),
+		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
+		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK}
+	if rep.Seal != nil && rep.Seal.Signed {
+		doc.Seal = pdfv.SealRow{Present: true, OK: rep.SealOK, Signer: rep.Seal.Signer + " (" + rep.Seal.SignerOrg + ")", Issuer: rep.Seal.Issuer,
+			SignedAt: "-", FilesNamed: rep.SealFiles, Note: rep.Seal.SignatureNote}
+		if t := rep.Seal.SignedAt(); !t.IsZero() {
+			doc.Seal.SignedAt = t.Format("2006-01-02 15:04:05")
+		}
+		if rep.SealOK {
+			doc.Seal.Note = "signature vérifiée sur tout le fichier, jeton d'horodatage valide, fichiers nommés conformes"
+		}
+	}
+	for _, t := range rep.TreeResults {
+		doc.TreeRows = append(doc.TreeRows, pdfv.TreeRow{Name: t.Name, Leaves: t.Leaves, Root: t.Root, RootOK: t.RootOK,
+			TSAProvider: t.TSAProvider, TSASerial: t.TSASerial, TSATime: t.TSATime, TokenNote: t.TokenNote, TokenOK: t.TokenOK, TokenAnchor: t.TokenAnchor,
+			StellarTx: t.StellarTx, StellarLedger: t.StellarLedger, StellarNote: t.StellarNote})
+	}
+	for _, f := range files {
+		doc.Files = append(doc.Files, pdfv.FileRow{Name: f.Name, Size: f.Size, SHA256: f.SHA256})
+	}
+	return doc
+}
