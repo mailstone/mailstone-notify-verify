@@ -181,6 +181,7 @@ details.files summary { cursor: pointer; font-weight: 500; color: var(--accent);
 .table.clickable tbody tr { cursor: pointer; }
 .table.clickable tbody tr:hover { background: var(--accent-soft); }
 .table.kv td:first-child { color: var(--text-tertiary); white-space: nowrap; }
+#journal-table td:first-child, #journal-table td:nth-child(2) { white-space: nowrap; }
 .table .ok { color: var(--success); font-weight: 600; }
 .table .ko { color: var(--error); font-weight: 600; }
 details.files .table { margin-top: 10px; }
