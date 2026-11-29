@@ -2,6 +2,15 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; numérotation [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.2] — 2026-11-29
+
+### Corrigé
+
+- **Release** : le fichier `SHA256SUMS` de la 1.0.1 se listait lui-même avec l'empreinte d'un fichier vide (le `ls` du
+  workflow voyait le fichier en cours d'écriture) ; `sha256sum -c SHA256SUMS` échouait donc sur la release entière.
+  Le workflow exclut le fichier par son nom et se contrôle lui-même avant de publier. Aucun changement dans
+  l'application ni dans la commande ; les exécutables de la 1.0.1 étaient corrects.
+
 ## [1.0.1] — 2026-11-29
 
 ### Corrigé

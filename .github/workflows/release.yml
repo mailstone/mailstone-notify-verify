@@ -102,7 +102,9 @@ jobs:
       - name: Mentions des tiers et SHA256SUMS
         run: |
           cp THIRD-PARTY-NOTICES.md dist/
-          cd dist && ls | LC_ALL=C sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS
+          # The file is listed by name, never by `ls`: the redirection creates it
+          # before `ls` runs and it would hash itself empty (release 1.0.1).
+          cd dist && ls | grep -v -x SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS && cat SHA256SUMS
       - name: Notes de version depuis le CHANGELOG
         run: |
           v="${GITHUB_REF_NAME#v}"
