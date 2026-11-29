@@ -9,7 +9,7 @@ de novembre 2026 (7 182 destinataires), et reprise de la commande dans ce dépô
 
 ### Ajouté
 
-- **MailStone Notify Verify**, application de bureau (`msn-verify-desktop`, Windows et Linux ; macOS à suivre) : on dépose
+- **MailStone Notify Verify**, application de bureau (`msn-verify-desktop`, Windows, Linux et macOS) : on dépose
   l'archive de preuve ou la synthèse, on vérifie, on lit le verdict en langage courant, on enregistre le procès-verbal ;
   recherche d'un destinataire sur les colonnes du fichier de résultat et document de preuve de la ligne, message exact ;
   chronologie certifiée par les jetons d'horodatage ; journal des vérifications exportable ; comparaison de l'empreinte de
