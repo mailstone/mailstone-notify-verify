@@ -2,6 +2,21 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; numérotation [SemVer](https://semver.org/lang/fr/).
 
+## [1.1.0] — non publiée
+
+### Ajouté
+
+- **Feuille d'ouverture de version 2** (`mailstone-notify/open/v2`) : les champs de la version 1, puis
+  `original_sha256`, l'empreinte du fichier d'origine remis par le client avant sa mise en forme pour la campagne.
+  La commande, l'application et le procès-verbal la relèvent ; elle se compare au `sha256sum` du fichier du client,
+  qui n'est pas dans l'archive. Les dossiers de preuve en version 1 se vérifient comme avant.
+
+### Durci
+
+- `opening.json` et `closing.json` : le préfixe doit être un format publié et la liste des champs celle de ce
+  format, dans son ordre. Un enregistrement qui en déclare d'autres est non conforme (auparavant, la feuille était
+  recalculée avec les champs déclarés, sans les confronter au format).
+
 ## [1.0.2] — 2026-11-29
 
 ### Corrigé

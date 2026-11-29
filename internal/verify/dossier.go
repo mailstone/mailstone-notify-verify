@@ -42,6 +42,7 @@ func FormatRules() (Rules, []LeafFormat) {
 	}
 	return r, []LeafFormat{
 		{Kind: "open", Prefix: leafv.Open, Fields: leafv.OpenFields},
+		{Kind: "open", Prefix: leafv.OpenV2, Fields: leafv.OpenV2Fields},
 		{Kind: "emission", Prefix: leafv.Emission, Fields: leafv.EmissionFields},
 		{Kind: "delivery", Prefix: leafv.Delivery, Fields: leafv.DeliveryFields},
 		{Kind: "link", Prefix: leafv.Link, Fields: leafv.LinkFields},

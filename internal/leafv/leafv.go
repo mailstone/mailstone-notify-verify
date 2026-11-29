@@ -18,6 +18,12 @@ const (
 	Close    = "mailstone-notify/close/v1"
 )
 
+// OpenV2 is the opening leaf that also seals the fingerprint of the file the
+// customer handed in before it was turned into the campaign's address file
+// (a workbook, most often): the fields of version 1, then original_sha256.
+// Several campaigns drawn from one file carry the same value.
+const OpenV2 = "mailstone-notify/open/v2"
+
 // Field order of each kind.
 var (
 	EmissionFields = []string{"campaign_id", "ms_id", "recipient_email", "customer_ref", "message_id", "content_hash",
@@ -28,6 +34,44 @@ var (
 	OpenFields  = []string{"campaign_id", "input_sha256", "html_sha256", "text_sha256", "subject", "attachments_manifest_sha256", "line_count", "created_at"}
 	CloseFields = []string{"campaign_id", "result_sha256", "proof_sha256", "trees_sha256", "report_sha256", "closed_at"}
 )
+
+// OpenV2Fields is the field order of an opening leaf of version 2.
+var OpenV2Fields = append(append([]string(nil), OpenFields...), "original_sha256")
+
+// KnownFormat returns the published field order of a leaf prefix, and
+// whether the prefix is one this verifier knows. A record is recomputed
+// with the fields it states; they must be the published ones, in their
+// order, or a fact could be read under another name.
+func KnownFormat(prefix string) ([]string, bool) {
+	switch prefix {
+	case Emission:
+		return EmissionFields, true
+	case Delivery:
+		return DeliveryFields, true
+	case Link:
+		return LinkFields, true
+	case Open:
+		return OpenFields, true
+	case OpenV2:
+		return OpenV2Fields, true
+	case Close:
+		return CloseFields, true
+	}
+	return nil, false
+}
+
+// SameFields says whether two field lists are equal, order included.
+func SameFields(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
 
 // Hash computes a leaf: SHA-256 of prefix "\n" fields joined by "\n".
 func Hash(prefix string, values []string) string {
