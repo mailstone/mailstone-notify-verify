@@ -93,8 +93,14 @@ type Report struct {
 	// ReceivedOK is true when the files of recu/ and pieces.csv are the ones
 	// the opening leaf sealed (meaningful when ReceivedChecked).
 	ReceivedChecked, ReceivedOK bool
-	Problems                    []string
-	Notes                       []string
+	// OriginalSHA256 is the fingerprint of the customer's original file,
+	// when the opening leaf seals one (opening leaf of version 2); it is
+	// stated, not checked: the original file is not part of the bundle.
+	OriginalSHA256 string
+	// OpeningFormat is the prefix of the opening leaf as read.
+	OpeningFormat string
+	Problems      []string
+	Notes         []string
 	// ClosingOK is true when opening.json, closing.json and the hashes of
 	// the delivered files all checked (meaningful when a closing exists).
 	ClosingOK   bool
@@ -445,6 +451,7 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 		b.checkToken(ctx, t, tr, rep, withStellar, horizon)
 	}
 	b.checkTokenOrder(rep)
+	b.checkFormats(rep)
 	if b.Closing != nil {
 		before := len(rep.Problems)
 		b.checkClosing(rep)
@@ -570,6 +577,45 @@ func (b *Bundle) checkSeal(rep *Report) {
 		}
 	}
 	rep.SealOK = ok
+}
+
+// checkFormats refuses an opening or closing record whose prefix is not a
+// published one, or whose fields are not the published ones in their order,
+// and reads what the opening leaf of version 2 adds.
+func (b *Bundle) checkFormats(rep *Report) {
+	check := func(file string, r *Record, kinds ...string) bool {
+		want, known := leafv.KnownFormat(r.Prefix)
+		okKind := false
+		for _, k := range kinds {
+			okKind = okKind || r.Prefix == k
+		}
+		switch {
+		case !known || !okKind:
+			rep.problem("%s: leaf format %q is not one this verifier knows (a more recent version of the verifier may read it)", file, r.Prefix)
+			return false
+		case !leafv.SameFields(r.Fields, want):
+			rep.problem("%s: the fields listed are not those of %s, in their order", file, r.Prefix)
+			return false
+		}
+		return true
+	}
+	if b.Opening != nil {
+		rep.OpeningFormat = b.Opening.Prefix
+		if check("opening.json", b.Opening, leafv.Open, leafv.OpenV2) && b.Opening.Prefix == leafv.OpenV2 {
+			orig := b.Opening.Facts["original_sha256"]
+			switch {
+			case orig == "":
+				// A campaign whose original file was not handed in: the field is sealed empty.
+			case len(orig) != 64 || strings.Trim(orig, "0123456789abcdef") != "":
+				rep.problem("opening.json: original_sha256 is not a SHA-256 in lowercase hexadecimal")
+			default:
+				rep.OriginalSHA256 = orig
+			}
+		}
+	}
+	if b.Closing != nil {
+		check("closing.json", b.Closing, leafv.Close)
+	}
 }
 
 func (b *Bundle) checkClosing(rep *Report) {

@@ -72,6 +72,9 @@ type BundleDoc struct {
 	MessagesChecked                                  bool
 	Messages, MessagesOK, MessagesKO, MessagesAbsent int
 	ReceivedChecked, ReceivedOK                      bool
+	// OriginalSHA256: the fingerprint of the customer's original file, when
+	// the opening leaf seals one (stated, to be compared by the reader).
+	OriginalSHA256 string
 	// Result: resultat.csv compared with the proven facts; Corrections:
 	// lines whose outcome a later sealed event corrected; TokenOrderOK: the
 	// tokens follow the order of the trees.
@@ -250,6 +253,9 @@ func WriteBundle(path string, b BundleDoc) error {
 			s = "EN ÉCHEC"
 		}
 		d.row(w, []string{"Fichiers reçus (recu/, pieces.csv) contre la feuille d'ouverture", "", s, ""}, !b.ReceivedOK)
+	}
+	if b.OriginalSHA256 != "" {
+		d.row(w, []string{"Fichier d'origine du client : empreinte scellée à l'ouverture (à comparer)", "", "relevée", ""}, false)
 	}
 	if b.Seal.Present {
 		s := "valide"

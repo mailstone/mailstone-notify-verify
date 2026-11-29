@@ -73,6 +73,10 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		}
 		out = append(out, "reçus    fichiers de recu/ et pieces.csv "+state)
 	}
+	if rep.OriginalSHA256 != "" {
+		out = append(out, "origine  empreinte du fichier d'origine scellée à l'ouverture : "+rep.OriginalSHA256,
+			"  · à comparer au SHA-256 du fichier remis par le client (sha256sum <fichier>) ; le fichier lui-même n'est pas dans l'archive")
+	}
 	lignes := fmt.Sprintf("lignes   %d vérifiées · %d conformes · %d non conformes", rep.Lines, rep.LinesOK, rep.LinesKO)
 	if rep.Corrections > 0 {
 		lignes += fmt.Sprintf(" · %d corrigées par un événement postérieur", rep.Corrections)
@@ -130,7 +134,7 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
 		ClosingChecked: b.Closing != nil, ClosingOK: rep.ClosingOK, Problems: rep.Problems, OK: rep.OK(),
 		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
-		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK,
+		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK, OriginalSHA256: rep.OriginalSHA256,
 		ResultChecked: rep.ResultChecked, ResultOK: rep.ResultOK, ResultRows: rep.ResultRows, Corrections: rep.Corrections, TokenOrderOK: rep.TokenOrderOK}
 	if rep.Seal != nil && rep.Seal.Signed {
 		doc.Seal = pdfv.SealRow{Present: true, OK: rep.SealOK, Signer: rep.Seal.Signer + " (" + rep.Seal.SignerOrg + ")", Issuer: rep.Seal.Issuer,

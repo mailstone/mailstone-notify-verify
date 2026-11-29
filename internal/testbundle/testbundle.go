@@ -113,7 +113,12 @@ type Options struct {
 	// DisorderedTokens dates the correction tree's token before the first
 	// delivery tree's: a bundle whose tokens contradict the order of the trees.
 	DisorderedTokens bool
-	Now              time.Time
+	// Original, when set, is the content of the customer's original file:
+	// the opening leaf is then of version 2 and seals its fingerprint.
+	// OpenV2 alone gives a version 2 leaf with an empty fingerprint.
+	Original []byte
+	OpenV2   bool
+	Now      time.Time
 }
 
 // Line is one recipient of the synthetic campaign.
@@ -229,12 +234,20 @@ func Build(dir string, opts Options) (*Bundle, error) {
 	// 2. The opening record, sealed before the first message.
 	openFacts := map[string]string{"campaign_id": campaign, "input_sha256": sha(input.Bytes()), "html_sha256": sha(html), "text_sha256": sha(text),
 		"subject": "Avis de test", "attachments_manifest_sha256": manifest, "line_count": strconv.Itoa(opts.Lines), "created_at": stamp(t0)}
-	openLeaf := leafv.FromMap(leafv.Open, leafv.OpenFields, openFacts)
+	openPrefix, openFields := leafv.Open, leafv.OpenFields
+	if opts.OpenV2 || opts.Original != nil {
+		openPrefix, openFields = leafv.OpenV2, leafv.OpenV2Fields
+		openFacts["original_sha256"] = ""
+		if opts.Original != nil {
+			openFacts["original_sha256"] = sha(opts.Original)
+		}
+	}
+	openLeaf := leafv.FromMap(openPrefix, openFields, openFacts)
 	open := &tree{name: "open-1", stage: "open", seq: 1, leaves: []string{openLeaf}, root: openLeaf}
 	if err := b.anchor(open, t0.Add(5*time.Second)); err != nil {
 		return nil, err
 	}
-	if err := writeRecord(dir, "opening.json", "open", leafv.Open, leafv.OpenFields, openFacts, openLeaf, open); err != nil {
+	if err := writeRecord(dir, "opening.json", "open", openPrefix, openFields, openFacts, openLeaf, open); err != nil {
 		return nil, err
 	}
 
