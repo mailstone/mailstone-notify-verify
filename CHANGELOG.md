@@ -2,6 +2,14 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; numérotation [SemVer](https://semver.org/lang/fr/).
 
+## [1.0.1] — 2026-11-29
+
+### Corrigé
+
+- **Installeur Windows** : les textes de l'assistant étaient coupés par des points de suspension (une ligne par
+  contrôle, phrases trop longues) ; phrases raccourcies et contrôles sur deux lignes là où il le faut. Aucun
+  changement dans l'application ni dans la commande.
+
 ## [1.0.0] — 2026-11-28
 
 Première version publiée de l'application de bureau, après recette sur les cinq dossiers de preuve réels d'une campagne
