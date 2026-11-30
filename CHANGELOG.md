@@ -2,7 +2,17 @@
 
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; numérotation [SemVer](https://semver.org/lang/fr/).
 
-## [1.1.0] — 2026-11-29
+## [Non publié]
+
+### Sécurité
+
+- Dépendances montées pour solder les avis de sécurité ouverts sur le dépôt : Wails 2.13.0 (et, par lui, Echo
+  4.16.3) dans l'application ; Wails 2.13.0, go-git 5.19.2, go-billy 5.9.0, circl 1.6.3 et `golang.org/x/image`
+  0.41.0 dans l'outil de construction (`ci/wails-cli`). Aucun de ces avis ne touchait les fichiers publiés : Echo
+  n'est compilé que dans le mode développement de Wails, les autres modules ne servent qu'à la CLI de
+  construction, et l'application ne règle pas `BindingsAllowedOrigins`.
+
+## [1.1.0] — 2026-11-30
 
 ### Ajouté
 
