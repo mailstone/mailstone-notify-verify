@@ -11,7 +11,9 @@
 # Ubuntu 22.04 is the oldest system the Linux binary targets, so its glibc is
 # the floor the package declares. The release job gathers dist/ of the three
 # jobs, adds THIRD-PARTY-NOTICES.md, writes SHA256SUMS over everything and
-# takes the notes from the CHANGELOG section of the version. Actions are
+# takes the notes from the CHANGELOG section of the version, and leaves the
+# release as a draft for scripts/signer-windows.sh (signature of the Windows
+# files, then publication). Actions are
 # pinned by commit (the tag is in the comment), on majors that run on Node 24. workflow_dispatch builds
 # without releasing, to try the chain on a branch.
 name: release
@@ -115,5 +117,9 @@ jobs:
         with:
           name: MailStone Notify Verify ${{ github.ref_name }}
           body_path: notes.md
+          # A draft: the Windows files are unsigned here, the key of the
+          # certificate cannot live in a workflow. scripts/signer-windows.sh
+          # signs them, replaces them and publishes.
+          draft: true
           files: dist/*
           fail_on_unmatched_files: true
