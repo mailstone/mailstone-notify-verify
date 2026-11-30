@@ -28,8 +28,8 @@ arm64, exécutable universel).
 | `github.com/pkg/errors` | v0.9.1 | BSD-2-Clause | darwin/amd64, darwin/arm64, linux/amd64, windows/amd64 |
 | `github.com/rivo/uniseg` | v0.4.7 | MIT | darwin/amd64, darwin/arm64, linux/amd64, windows/amd64 |
 | `github.com/smallstep/pkcs7` | v0.2.1 | MIT | darwin/amd64, darwin/amd64, darwin/arm64, darwin/arm64, linux/amd64, linux/amd64, linux/arm64, windows/amd64, windows/amd64 |
-| `github.com/wailsapp/go-webview2` | v1.0.19 | MIT | windows/amd64 |
-| `github.com/wailsapp/wails/v2` | v2.10.2 | MIT | darwin/amd64, darwin/arm64, linux/amd64, windows/amd64 |
+| `github.com/wailsapp/go-webview2` | v1.0.22 | MIT | windows/amd64 |
+| `github.com/wailsapp/wails/v2` | v2.13.0 | MIT | darwin/amd64, darwin/arm64, linux/amd64, windows/amd64 |
 | `golang.org/x/crypto` | v0.59.0 | BSD-3-Clause | darwin/amd64, darwin/amd64, darwin/arm64, darwin/arm64, linux/amd64, linux/amd64, linux/arm64, windows/amd64, windows/amd64 |
 | `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | windows/amd64 |
 
@@ -398,9 +398,9 @@ SOFTWARE.
 
 ````
 
-### `github.com/wailsapp/go-webview2` v1.0.19
+### `github.com/wailsapp/go-webview2` v1.0.22
 
-Licence(s) : MIT. Plateformes : windows/amd64. Sources : <https://proxy.golang.org/github.com/wailsapp/go-webview2/@v/v1.0.19.zip>
+Licence(s) : MIT. Plateformes : windows/amd64. Sources : <https://proxy.golang.org/github.com/wailsapp/go-webview2/@v/v1.0.22.zip>
 
 `LICENSE` :
 
@@ -429,9 +429,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ````
 
-### `github.com/wailsapp/wails/v2` v2.10.2
+### `github.com/wailsapp/wails/v2` v2.13.0
 
-Licence(s) : MIT. Plateformes : darwin/amd64, darwin/arm64, linux/amd64, windows/amd64. Sources : <https://proxy.golang.org/github.com/wailsapp/wails/v2/@v/v2.10.2.zip>
+Licence(s) : MIT. Plateformes : darwin/amd64, darwin/arm64, linux/amd64, windows/amd64. Sources : <https://proxy.golang.org/github.com/wailsapp/wails/v2/@v/v2.13.0.zip>
 
 `LICENSE` :
 
