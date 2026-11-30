@@ -2,8 +2,8 @@
 # Builds the Windows installer of MailStone Notify Verify from the Windows
 # binary, on Linux:
 #
-#   scripts/build-msi.sh [build/bin/msn-verify-desktop-windows-amd64.exe]
-#   → dist/mailstone-notify-verify-<version>-x64.msi
+#   scripts/build-msi.sh [build/bin/msn-verify-desktop-windows-amd64.exe] [out.msi]
+#   → dist/mailstone-notify-verify-<version>-x64.msi, or the given path
 #
 # wixl (msitools) compiles build/windows/installer.wxs: the program in
 # Program Files with the licence and the third-party notices, the Start menu
@@ -15,16 +15,17 @@
 # wrote: its standard actions plus the dialogs). The version is the one of
 # wails.json; the product code derives from it, so a rebuild of the same
 # version gives the same code and a new version replaces the previous one
-# (MajorUpgrade on the fixed UpgradeCode of installer.wxs). The installer is
-# not signed: Windows shows "unknown publisher" at installation, as it does
-# for the bare executable.
+# (MajorUpgrade on the fixed UpgradeCode of installer.wxs). The installer
+# comes out unsigned: scripts/signer-windows.sh signs the executable, builds
+# the installer again from it and signs the installer.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 pkg=mailstone-notify-verify
 exe=msn-verify-desktop.exe
 binary=${1:-$here/build/bin/msn-verify-desktop-windows-amd64.exe}
 version=$(sed -n 's/.*"productVersion": "\(.*\)".*/\1/p' "$here/wails.json")
-out=$here/dist/$pkg-$version-x64.msi
+out=${2:-$here/dist/$pkg-$version-x64.msi}
+case $out in /*) ;; *) out=$PWD/$out ;; esac
 
 [ -n "$version" ] || { echo "productVersion absent de wails.json" >&2; exit 1; }
 [ -f "$binary" ] || { echo "binaire Windows introuvable : $binary (make build-windows)" >&2; exit 1; }

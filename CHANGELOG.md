@@ -10,6 +10,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   `original_sha256`, l'empreinte du fichier d'origine remis par le client avant sa mise en forme pour la campagne.
   La commande, l'application et le procès-verbal la relèvent ; elle se compare au `sha256sum` du fichier du client,
   qui n'est pas dans l'archive. Les dossiers de preuve en version 1 se vérifient comme avant.
+- **Fichiers Windows signés** : les exécutables et l'installateur `.msi` portent la signature de code de MailStone,
+  horodatée ; l'installateur est construit à partir de l'application signée. Windows 11 (Contrôle intelligent des
+  applications) ne les refuse plus. La release sort du workflow en brouillon et `scripts/signer-windows.sh` la
+  termine depuis le poste du titulaire du certificat (`docs/signature-windows.md`).
 
 ### Durci
 
