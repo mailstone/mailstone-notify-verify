@@ -75,6 +75,10 @@ type Bundle struct {
 	// operator names one, nil when the messages are not at hand, in which
 	// case message_hash is taken as the proof file states it.
 	Messages fs.FS
+	// Attestations are the files of attestations given with the deliverable
+	// (FindAttestations): the signatures of MOA Network on the verification
+	// fingerprints of the codes it produced.
+	Attestations []AttestationsSource
 	// leaves per tree name: index → hash (collected from the proof file)
 	leaves map[string]map[int]string
 	pieces *msgv.Pieces

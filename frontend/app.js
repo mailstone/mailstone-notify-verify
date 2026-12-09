@@ -332,6 +332,16 @@ function renderResult() {
     const linesText = (rep.LinesKO === 0 ? t('check.lines.ok', { n: fmtNum(rep.Lines) }) : t('check.lines.ko', { ko: fmtNum(rep.LinesKO), n: fmtNum(rep.Lines) })) + (rep.Corrections ? ' ' + t('check.lines.corrections', { n: fmtNum(rep.Corrections) }) : '');
     items.push(checkItem(rep.LinesKO === 0, t('check.lines.title'), linesText));
     if (rep.Codes) items.push(checkItem(rep.Codes.OK, t('check.codes.title'), rep.Codes.OK ? t('check.codes.ok', { deposits: fmtNum(rep.Codes.Deposits), readings: fmtNum(rep.Codes.Readings), read: fmtNum(rep.Codes.LinksRead) }) + (rep.Codes.Renewals ? ' ' + t('check.codes.renewals', { n: fmtNum(rep.Codes.Renewals) }) : '') + (rep.Codes.Events ? ' ' + t('check.codes.events', { n: fmtNum(rep.Codes.Events) }) : '') : t('check.codes.ko')));
+    if (rep.Codes && rep.Codes.Generated > 0) {
+      const c = rep.Codes;
+      const key = c.GroupKey ? `<div class="mono">${esc(c.GroupKey)}</div>` : '';
+      if (!c.AttestationsChecked) items.push(checkItem(null, t('check.attest.title'), t('check.attest.none', { n: fmtNum(c.Fingerprints) }), '', key));
+      else {
+        const ok = c.Attestations === c.AttestationsOK && c.OK;
+        const text = ok ? t('check.attest.ok', { n: fmtNum(c.AttestationsOK) }) + ' ' + (c.AttestationsMissing ? t('check.attest.missing', { n: fmtNum(c.AttestationsMissing) }) : t('check.attest.all')) : t('check.attest.ko');
+        items.push(checkItem(ok, t('check.attest.title'), text + (key ? ' ' + t('check.attest.key') : ''), '', key));
+      }
+    }
     if (rep.ResultChecked) items.push(checkItem(rep.ResultOK, t('check.result.title'), rep.ResultOK ? t('check.result.ok', { n: fmtNum(rep.ResultRows) }) : t('check.result.ko')));
     else items.push(checkItem(null, t('check.result.title'), t('check.result.none')));
     items.push(checkItem(rep.TreesKO === 0, t('check.trees.title'), rep.TreesKO === 0 ? t('check.trees.ok', { n: fmtNum(rep.Trees) }) : t('check.trees.ko', { ko: fmtNum(rep.TreesKO), n: fmtNum(rep.Trees) })));

@@ -15,6 +15,7 @@ import (
 
 	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 )
 
 // A campaign of confidential codes sends a link, never the code: the code is
@@ -55,6 +56,9 @@ type codesMeta struct {
 	RenewalFields         []string `json:"renewal_fields"`
 	CampaignJournalPrefix string   `json:"campaign_journal_prefix"`
 	CampaignJournalFields []string `json:"campaign_journal_fields"`
+	// MOAGroupKey is the public key of the group of MOA Network, when it
+	// produced codes of the campaign.
+	MOAGroupKey string `json:"moa_group_key"`
 }
 
 // CodesReport is what the verification of the codes found.
@@ -76,7 +80,19 @@ type CodesReport struct {
 	LinksRead int
 	// JournalKey is the SHA-256 of the key that signs the journal, as read.
 	JournalKey string
-	OK         bool
+	// Codes produced by the network: Generated counts their links,
+	// Fingerprints those whose verification fingerprint was deposited (the
+	// code was produced), GroupKey is the SHA-256 of the public key of the
+	// group, to compare with the one the network publishes.
+	Generated, Fingerprints int
+	GroupKey                string
+	// AttestationsChecked: files of attestations were given (AttestationFiles
+	// of them). Attestations counts their lines, AttestationsOK those whose
+	// signature of the group holds for the identity of the deposit, and
+	// AttestationsMissing the fingerprints deposited that no file names.
+	AttestationsChecked                                                 bool
+	AttestationFiles, Attestations, AttestationsOK, AttestationsMissing int
+	OK                                                                  bool
 }
 
 // JournalEventHash recomputes the fingerprint of an event of the reading
@@ -186,11 +202,13 @@ func (b *Bundle) checkCodes(rep *Report, messageHash, renewalHash map[string]str
 		reads    int
 	}
 	links := map[string]*link{}
+	generated := map[string]*generatedLink{}
 	depositOfLine := map[string]bool{}
 	type event struct{ hash, prev string }
 	events := map[uint64]event{}
 	type pending struct{ link, deposit, ms string }
 	var readings []pending
+	var fingerprints []string // the links whose verification fingerprint was deposited
 	type renewal struct {
 		ms, formerMs, formerLink, newMs, newLink, newDeposit string
 		no                                                   int
@@ -245,6 +263,16 @@ func (b *Bundle) checkCodes(rep *Report, messageHash, renewalHash map[string]str
 				!noDoc && (err != nil || len(raw) != 32) {
 				probs = append(probs, "document_sha256 does not go with the content of the link")
 			}
+			// The identity the network signs: for a code it produces, and no other.
+			if id, err := hex.DecodeString(row["identity"]); row["content"] == "generated" {
+				if err != nil || len(id) != moav.IdentityLen {
+					probs = append(probs, "identity is not the 32 bytes the network signs")
+				} else {
+					generated[row["link_id"]] = &generatedLink{identity: row["identity"]}
+				}
+			} else if row["identity"] != "" {
+				probs = append(probs, "identity does not go with the content of the link")
+			}
 			if size, err := strconv.Atoi(row["sealed_size"]); err != nil || size < 1 {
 				probs = append(probs, "sealed_size unreadable")
 			}
@@ -284,6 +312,9 @@ func (b *Bundle) checkCodes(rep *Report, messageHash, renewalHash map[string]str
 				probs = append(probs, "reading leaf differs from the recomputation")
 			}
 			readings = append(readings, pending{row["link_id"], row["deposit_leaf"], row["ms_id"]})
+			if row["event_kind"] == "fingerprint" {
+				fingerprints = append(fingerprints, row["link_id"])
+			}
 			seq, errSeq := strconv.ParseUint(row["journal_seq"], 10, 64)
 			at, errAt := time.Parse(time.RFC3339Nano, row["event_at"])
 			switch {
@@ -383,6 +414,14 @@ func (b *Bundle) checkCodes(rep *Report, messageHash, renewalHash map[string]str
 			cr.LinksRead++
 		}
 	}
+	for _, id := range fingerprints {
+		if g := generated[id]; g != nil {
+			g.fingerprint = true
+		} else if links[id] != nil {
+			problem("%s: a verification fingerprint was deposited for link %s, whose code the network does not produce", CodesFile, id)
+		}
+	}
+	b.checkAttestations(rep, cr, meta.MOAGroupKey, generated, problem)
 	// Every emitted line of a campaign of codes has its deposit. A line
 	// refused before sending has no message, hence no code to deposit.
 	for ms, hash := range messageHash {

@@ -32,9 +32,11 @@ import (
 
 	"github.com/digitorus/timestamp"
 	"github.com/go-pdf/fpdf"
+	bls "github.com/kilic/bls12-381"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
 	"github.com/mailstone/mailstone-notify-verify/internal/merklev"
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 	"github.com/mailstone/mailstone-notify-verify/internal/msgv"
 )
 
@@ -154,6 +156,12 @@ type Bundle struct {
 	Trees      []string // in token order: open-1, emission-1, delivery-1[, delivery-2][, close-1]
 	// JournalKey signs the events of the reading journal (Options.Codes).
 	JournalKey ed25519.PrivateKey
+	// Attestations (Options.Generated) is the file of attestations the issuer
+	// would save: one line per link whose code was produced (the first two).
+	// It is not written in Dir. GroupSign signs as the group of the network
+	// does, for the tests that forge a line.
+	Attestations []byte
+	GroupSign    func(identity, fingerprint string) string
 }
 
 type tree struct {
@@ -173,6 +181,12 @@ const proofHeader = "ms_id;campaign_id;recipient_email;customer_ref;message_id;c
 const treesHeader = "tree;stage;seq;root;leaf_count;closed_at;prev_tree;prev_root;prev_tsa_sha256;tsa_file;tsa_sha256;tsa_provider;tsa_serial;tsa_time;tsa_fallback;stellar_network;stellar_tx;stellar_ledger;stellar_time;status"
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+func randBytes(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b)
+	return b
+}
 
 func randHex(n int) string {
 	b := make([]byte, n)
@@ -522,7 +536,7 @@ func Build(dir string, opts Options) (*Bundle, error) {
 }
 
 // codesHeader is the header of codes.csv.
-const codesHeader = "kind;campaign_id;ms_id;recipient_email;link_id;content;document_sha256;sealed_sha256;sealed_size;exact_message_hash;message_hash;max_reads;expires_at;deposited_at;deposit_leaf;event_kind;event_at;journal_seq;journal_event_hash;journal_key;renewal_no;former_ms_id;former_link_id;new_ms_id;new_link_id;new_deposit_leaf;requested_by;requested_at;send_after;notice;journal_prev;journal_sig;leaf;tree;index"
+const codesHeader = "kind;campaign_id;ms_id;recipient_email;link_id;content;document_sha256;sealed_sha256;sealed_size;exact_message_hash;message_hash;max_reads;expires_at;deposited_at;identity;deposit_leaf;event_kind;event_at;journal_seq;journal_event_hash;journal_key;renewal_no;former_ms_id;former_link_id;new_ms_id;new_link_id;new_deposit_leaf;requested_by;requested_at;send_after;notice;journal_prev;journal_sig;leaf;tree;index"
 
 // journalHeader is the header of journal-campagne.csv.
 const journalHeader = "campaign_id;seq;prev_leaf;event;actor;at;outcome;reason;detail;leaf;tree;index"
@@ -573,6 +587,20 @@ func (b *Bundle) codes(campaign string, rows []map[string]string, renewed map[st
 		}
 		out.WriteString(strings.Join(vals, ";") + "\n")
 	}
+	// The group of the network, for codes produced at the reading: a secret
+	// scalar, its public key in G2, signatures in G1.
+	groupSecret := new(big.Int).SetBytes(randBytes(31))
+	g2 := bls.NewG2()
+	groupKey := hex.EncodeToString(g2.ToCompressed(g2.MulScalarBig(g2.New(), g2.One(), groupSecret)))
+	b.GroupSign = func(identity, fingerprint string) string {
+		id, _ := hex.DecodeString(identity)
+		msg := moav.AttestMessage([moav.IdentityLen]byte(id), []byte(fingerprint))
+		g1 := bls.NewG1()
+		h, _ := g1.HashToCurve(msg[:], []byte(moav.DST))
+		return hex.EncodeToString(g1.ToCompressed(g1.MulScalarBig(g1.New(), h, groupSecret)))
+	}
+	identities := map[string]string{}
+	var attested []map[string]any
 	deposits := &tree{name: "secret-1", stage: "secret", seq: 1}
 	deposits.link(open)
 	type dep struct{ link, leaf, ms string }
@@ -584,7 +612,8 @@ func (b *Bundle) codes(campaign string, rows []map[string]string, renewed map[st
 			"max_reads": "1", "expires_at": stamp(t0.Add(30 * 24 * time.Hour)), "deposited_at": stamp(t0.Add(time.Duration(i) * time.Millisecond))}
 		switch {
 		case generated:
-			row["content"], row["sealed_size"] = "generated", "412"
+			row["content"], row["sealed_size"], row["identity"] = "generated", "412", randHex(32)
+			identities[row["link_id"]] = row["identity"]
 		case i == 0:
 			// The first link hands over a document with its code.
 			row["content"], row["sealed_size"], row["document_sha256"] = "both", "248113", randHex(32)
@@ -632,11 +661,24 @@ func (b *Bundle) codes(campaign string, rows []map[string]string, renewed map[st
 	at := func(minutes int) time.Time {
 		return t0.Add(time.Duration(minutes) * time.Minute).Truncate(time.Millisecond)
 	}
+	// The code of a link produced by the network: its verification
+	// fingerprint is attested by the group, then deposited.
+	produced := func(d *dep, minute int) {
+		if !generated {
+			return
+		}
+		event(d, "fingerprint", at(minute))
+		fp := "$2b$10$" + randHex(26) + "." // the shape of a bcrypt fingerprint
+		attested = append(attested, map[string]any{"line": len(attested) + 1, "link_id": d.link, "identity": identities[d.link], "fingerprint": fp,
+			"attestation": b.GroupSign(identities[d.link], fp), "revoked": false})
+	}
 	event(&deps[0], "read", at(10))
+	produced(&deps[0], 10)
 	event(&deps[0], "dropped", at(10))
 	event(nil, "read", at(11))
 	if len(deps) > 1 {
 		event(&deps[1], "read", at(11))
+		produced(&deps[1], 11)
 		event(&deps[1], "dropped", at(11))
 		event(&deps[1], "refused_consumed", at(12))
 	}
@@ -670,6 +712,13 @@ func (b *Bundle) codes(campaign string, rows []map[string]string, renewed map[st
 		"journal_public_key": hex.EncodeToString(pub), "journal_key": keySHA,
 		"renewal_prefix": leafv.SecretRenewal, "renewal_fields": leafv.SecretRenewalFields,
 		"campaign_journal_file": "journal-campagne.csv", "campaign_journal_prefix": leafv.CampaignEvent, "campaign_journal_fields": leafv.CampaignEventFields}
+	if generated {
+		meta["moa_group_key"] = groupKey
+		if b.Attestations, err = json.MarshalIndent(map[string]any{"format": "mailstone-notify/fingerprint-attestations/v1", "campaign_id": campaign,
+			"group_key": groupKey, "lines": attested}, "", " "); err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
 	jsonData, err = json.MarshalIndent(meta, "", "  ")
 	return out.Bytes(), jsonData, journal.Bytes(), []*tree{deposits, readings}, err
 }

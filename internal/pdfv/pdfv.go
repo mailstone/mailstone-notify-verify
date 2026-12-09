@@ -91,10 +91,17 @@ type BundleDoc struct {
 	CodeRenewals, CodeRenewalsOK, CodeRenewalLines, CodeRenewalLinesOK int
 	CampaignEvents, CampaignEventsOK                                   int
 	CodeJournalKey                                                     string
-	Problems                                                           []string
-	TreeRows                                                           []TreeRow
-	Files                                                              []FileRow
-	OK                                                                 bool
+	// Codes produced by MOA Network: their links, the verification
+	// fingerprints deposited, the key of the group (SHA-256), and the
+	// attestations of the group when files of attestations were given.
+	CodeGenerated, CodeFingerprints                   int
+	CodeGroupKey                                      string
+	AttestationsChecked                               bool
+	Attestations, AttestationsOK, AttestationsMissing int
+	Problems                                          []string
+	TreeRows                                          []TreeRow
+	Files                                             []FileRow
+	OK                                                bool
 }
 
 // Leaf is one verified leaf of a line.
@@ -232,6 +239,13 @@ func WriteBundle(path string, b BundleDoc) error {
 			d.row(w, []string{"Liens renouvelés, ordres : feuilles recalculées, ancien lien et dépôt du nouveau", n(b.CodeRenewals), n(b.CodeRenewalsOK), n(b.CodeRenewals - b.CodeRenewalsOK)}, b.CodeRenewals != b.CodeRenewalsOK)
 			d.row(w, []string{"Liens renouvelés, messages : feuilles recalculées", n(b.CodeRenewalLines), n(b.CodeRenewalLinesOK), n(b.CodeRenewalLines - b.CodeRenewalLinesOK)}, b.CodeRenewalLines != b.CodeRenewalLinesOK)
 		}
+	}
+	if b.CodesChecked && b.AttestationsChecked {
+		label := "Codes créés par le réseau, attestations : signature du groupe sur chaque empreinte, identité du dépôt"
+		if b.AttestationsMissing > 0 {
+			label += fmt.Sprintf(" (%s empreintes déposées absentes des fichiers fournis)", n(b.AttestationsMissing))
+		}
+		d.row(w, []string{label, n(b.Attestations), n(b.AttestationsOK), n(b.Attestations - b.AttestationsOK)}, b.Attestations != b.AttestationsOK)
 	}
 	if b.CampaignEvents > 0 {
 		d.row(w, []string{"Journal de campagne : feuilles recalculées, événements chaînés", n(b.CampaignEvents), n(b.CampaignEventsOK), n(b.CampaignEvents - b.CampaignEventsOK)}, b.CampaignEvents != b.CampaignEventsOK)

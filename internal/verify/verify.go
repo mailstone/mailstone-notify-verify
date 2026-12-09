@@ -77,6 +77,10 @@ type OpenOptions struct {
 	// Messages is the folder of the unzipped messages archive; "" looks in
 	// the deliverable itself.
 	Messages string
+	// Attestations are files of attestations of MOA Network on the
+	// verification fingerprints (codes produced by the network); none looks
+	// for them in the deliverable and beside it.
+	Attestations []string
 }
 
 // Workspace is an opened deliverable.
@@ -142,6 +146,14 @@ func Open(ctx context.Context, path string, opts OpenOptions) (*Workspace, error
 	if b.Messages = b.FindMessages(opts.Messages); opts.Messages != "" && b.Messages == nil {
 		w.Close()
 		return nil, fmt.Errorf("%s holds no messages/ folder", opts.Messages)
+	}
+	beside := ""
+	if w.Archive {
+		beside = filepath.Dir(path)
+	}
+	if b.Attestations, err = b.FindAttestations(opts.Attestations, beside); err != nil {
+		w.Close()
+		return nil, err
 	}
 	for _, t := range b.RecordTrees() {
 		b.Trees[t.Name] = t

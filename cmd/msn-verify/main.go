@@ -64,7 +64,7 @@ func isBoolFlag(a string) bool { return strings.TrimLeft(a, "-") == "stellar" }
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  msn-verify bundle <dir|zip> [--messages DIR] [--stellar] [--horizon URL] [--out proces-verbal.pdf]
+  msn-verify bundle <dir|zip> [--messages DIR] [--attestations FILE]... [--stellar] [--horizon URL] [--out proces-verbal.pdf]
   msn-verify line <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out preuve.pdf]
   msn-verify version
 
@@ -75,6 +75,12 @@ without extraction; the documents record its SHA-256. The messages
 named by --messages. With them, every message is rebuilt and its SHA-256
 compared with message_hash; "line" also writes the exact message
 (msn-verify-<ms_id>-<date>.eml, or the file named by --eml).
+
+For codes produced by MOA Network, "bundle" also checks the attestation of
+the network on each verification fingerprint, when the issuer gives the file
+of attestations they saved from their customer area: it is read from the
+bundle, from beside the archive, or from the files named by --attestations.
+No key is needed.
 
 Given the summary (<campaign>-synthese.zip), "bundle" checks what the summary
 can prove on its own: the electronic seal of rapport.pdf and the files it
@@ -93,11 +99,11 @@ func command() string {
 
 // open reads the deliverable; an archive is read in place and its
 // fingerprint said.
-func open(path, messages, tsaAnchors string) (*verify.Workspace, error) {
+func open(path, messages, tsaAnchors string, attestations ...string) (*verify.Workspace, error) {
 	if err := verify.AddAnchorsFile(tsaAnchors); err != nil {
 		return nil, err
 	}
-	w, err := verify.Open(context.Background(), path, verify.OpenOptions{Messages: messages})
+	w, err := verify.Open(context.Background(), path, verify.OpenOptions{Messages: messages, Attestations: attestations})
 	if err != nil {
 		return nil, err
 	}
@@ -119,11 +125,14 @@ func runBundle(args []string) int {
 	out := fs.String("out", "", "where to write the procès-verbal (default: msn-verify-<campaign>-<date>.pdf here)")
 	messages := fs.String("messages", "", "folder of the unzipped messages archive (default: the bundle itself, when it holds messages/)")
 	tsaAnchors := fs.String("tsa-anchors", "", "PEM file of additional timestamping authorities to trust (the eIDAS-listed Uanataca authorities are built in)")
+	var attestations []string
+	fs.Func("attestations", "file of attestations of MOA Network on the verification fingerprints, saved by the issuer (may be repeated; default: those found in the bundle or beside the archive)",
+		func(v string) error { attestations = append(attestations, v); return nil })
 	fs.Parse(reorder(args))
 	if fs.NArg() != 1 {
 		usage()
 	}
-	w, err := open(fs.Arg(0), *messages, *tsaAnchors)
+	w, err := open(fs.Arg(0), *messages, *tsaAnchors, attestations...)
 	if err != nil {
 		return fail("error:", err)
 	}

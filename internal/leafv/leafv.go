@@ -40,7 +40,7 @@ const (
 // Field order of the two leaves of the codes.
 var (
 	SecretDepositFields = []string{"campaign_id", "ms_id", "recipient_email", "link_id", "content", "document_sha256", "sealed_sha256", "sealed_size",
-		"exact_message_hash", "message_hash", "max_reads", "expires_at", "deposited_at"}
+		"exact_message_hash", "message_hash", "max_reads", "expires_at", "deposited_at", "identity"}
 	SecretReadingFields = []string{"campaign_id", "ms_id", "link_id", "deposit_leaf", "event_kind", "event_at", "journal_seq",
 		"journal_event_hash", "journal_key"}
 	SecretRenewalFields = []string{"campaign_id", "ms_id", "recipient_email", "renewal_no", "former_ms_id", "former_link_id", "new_ms_id", "new_link_id",

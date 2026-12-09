@@ -112,6 +112,21 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		if c.JournalKey != "" {
 			out = append(out, "  · clé du journal des lectures (SHA-256) : "+c.JournalKey)
 		}
+		if c.Generated > 0 {
+			switch {
+			case !c.AttestationsChecked:
+				out = append(out, fmt.Sprintf("  · attestations du réseau : non contrôlées (%d empreintes de vérification déposées, fichier des attestations non fourni)", c.Fingerprints))
+			case c.AttestationsMissing > 0:
+				out = append(out, fmt.Sprintf("  · attestations du réseau : %d empreintes présentées, %d attestées par le groupe pour l'identité de leur dépôt ; %d empreintes déposées absentes des fichiers fournis",
+					c.Attestations, c.AttestationsOK, c.AttestationsMissing))
+			default:
+				out = append(out, fmt.Sprintf("  · attestations du réseau : %d empreintes présentées, %d attestées par le groupe pour l'identité de leur dépôt ; toutes les empreintes déposées sont couvertes",
+					c.Attestations, c.AttestationsOK))
+			}
+			if c.GroupKey != "" {
+				out = append(out, "  · clé du groupe MOA Network (SHA-256) : "+c.GroupKey)
+			}
+		}
 		if c.Renewals > 0 {
 			out = append(out, fmt.Sprintf("  · liens renouvelés : %d ordres de renouvellement, %d conformes ; %d messages de nouveau lien, %d conformes",
 				c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK))
@@ -178,6 +193,8 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 		doc.CodesChecked, doc.CodesOK, doc.CodeDeposits, doc.CodeDepositsOK = true, c.OK, c.Deposits, c.DepositsOK
 		doc.CodeReadings, doc.CodeReadingsOK, doc.CodeLinksRead, doc.CodeJournalKey = c.Readings, c.ReadingsOK, c.LinksRead, c.JournalKey
 		doc.CodeRenewals, doc.CodeRenewalsOK, doc.CodeRenewalLines, doc.CodeRenewalLinesOK = c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK
+		doc.CodeGenerated, doc.CodeFingerprints, doc.CodeGroupKey = c.Generated, c.Fingerprints, c.GroupKey
+		doc.AttestationsChecked, doc.Attestations, doc.AttestationsOK, doc.AttestationsMissing = c.AttestationsChecked, c.Attestations, c.AttestationsOK, c.AttestationsMissing
 	}
 	doc.CampaignEvents, doc.CampaignEventsOK = rep.JournalEvents, rep.JournalEventsOK
 	if rep.Seal != nil && rep.Seal.Signed {

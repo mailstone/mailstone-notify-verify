@@ -23,6 +23,17 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   nomme, puis la feuille de dépôt du nouveau lien, et les renouvellements d'une même ligne doivent se suivre. Le
   message qui porte le nouveau lien est prouvé par `preuve-renouvellements.csv`, vérifié comme `preuve.csv`
   (feuilles, arbres, message reconstitué). Les lignes de `resultat.csv` restent celles du fichier d'entrée.
+- **Attestations de MOA Network** : pour un code créé par le réseau à l'ouverture du lien, la feuille de dépôt porte
+  désormais l'identité que le réseau signe (`identity`) et `codes.json` la clé publique du groupe (`moa_group_key`).
+  Quand l'émetteur fournit le fichier des attestations qu'il enregistre depuis son espace client
+  (`mailstone-notify/fingerprint-attestations/v1`, placé dans le dossier, à côté de l'archive, ou désigné par
+  `--attestations`), l'outil vérifie pour chaque empreinte de vérification la signature du groupe (BLS12-381), que
+  l'identité est celle du dépôt du lien, donc d'un lien déposé et horodaté avant son ouverture, et que le journal
+  des lectures porte bien le dépôt d'une empreinte pour ce lien. Aucune clé n'est nécessaire. Une empreinte modifiée,
+  attribuée à un autre lien ou signée pour une autre identité fait échouer la vérification. Un fichier partiel est
+  accepté : le résumé compte les empreintes déposées qu'il ne couvre pas. Sans fichier, le résumé dit que les
+  attestations n'ont pas été contrôlées. Le résumé et l'application donnent l'empreinte SHA-256 de la clé du groupe,
+  à comparer à celle que publie le réseau.
 - **Journal de campagne** : chaque événement de `journal-campagne.csv` (`mailstone-notify/campaign-event/v1`) est
   recalculé et retrouvé dans son arbre ; les événements doivent se chaîner, numérotés sans trou, chacun portant la
   feuille du précédent. Un événement retiré, ajouté, déplacé ou modifié fait échouer la vérification. Une campagne

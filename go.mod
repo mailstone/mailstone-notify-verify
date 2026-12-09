@@ -6,6 +6,7 @@ require (
 	github.com/digitorus/pdf v0.2.0
 	github.com/digitorus/timestamp v0.0.0-20250524132541-c45532741eea
 	github.com/go-pdf/fpdf v0.9.0
+	github.com/kilic/bls12-381 v0.1.0
 	github.com/smallstep/pkcs7 v0.2.1
 	github.com/wailsapp/wails/v2 v2.13.0
 )

@@ -1,8 +1,10 @@
 package verify
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +61,187 @@ func TestGeneratedCodes(t *testing.T) {
 	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "3 liens dont le code est créé à la lecture") {
 		t.Fatalf("summary without the generated codes:\n%s", s)
 	}
+}
+
+// attestedSummary is what the summary says when every fingerprint deposited is attested.
+const attestedSummary = "attestations du réseau : 2 empreintes présentées, 2 attestées par le groupe pour l'identité de leur dépôt ; toutes les empreintes déposées sont couvertes"
+
+// The attestations of the network on the verification fingerprints: without
+// the file of the issuer the verifier says they were not checked; with it,
+// each signature of the group is verified for the identity of the deposit.
+func TestAttestationsOfTheNetwork(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 3, Codes: true, Generated: true})
+	res := verifySynthetic(t, b.Dir)
+	c := res.Report.Codes
+	if !res.OK() || c.Generated != 3 || c.Fingerprints != 2 || c.AttestationsChecked || len(c.GroupKey) != 64 {
+		t.Fatalf("without the file: %+v %v", c, res.Report.Problems)
+	}
+	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "attestations du réseau : non contrôlées (2 empreintes de vérification déposées") ||
+		!strings.Contains(s, "clé du groupe MOA Network (SHA-256) : "+c.GroupKey) {
+		t.Fatalf("summary without the file:\n%s", s)
+	}
+
+	// The file put in the folder is found and checked.
+	if err := os.WriteFile(filepath.Join(b.Dir, "attestations-20261209.json"), b.Attestations, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res = verifySynthetic(t, b.Dir)
+	c = res.Report.Codes
+	if !res.OK() || !c.AttestationsChecked || c.AttestationFiles != 1 || c.Attestations != 2 || c.AttestationsOK != 2 || c.AttestationsMissing != 0 {
+		t.Fatalf("with the file: %+v %v", c, res.Report.Problems)
+	}
+	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, attestedSummary) {
+		t.Fatalf("summary with the file:\n%s", s)
+	}
+	if !res.Doc.AttestationsChecked || res.Doc.Attestations != 2 || res.Doc.AttestationsOK != 2 {
+		t.Fatalf("procès-verbal: %+v", res.Doc)
+	}
+	// The same lines in a second file are checked once.
+	if err := os.WriteFile(filepath.Join(b.Dir, "attestations-20261210.json"), b.Attestations, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res = verifySynthetic(t, b.Dir); !res.OK() || res.Report.Codes.Attestations != 2 || res.Report.Codes.AttestationFiles != 2 {
+		t.Fatalf("the same file twice: %+v %v", res.Report.Codes, res.Report.Problems)
+	}
+}
+
+// attestations reads the file of attestations of a synthetic bundle.
+type attestationsDoc struct {
+	Format     string           `json:"format"`
+	CampaignID string           `json:"campaign_id"`
+	GroupKey   string           `json:"group_key"`
+	Lines      []map[string]any `json:"lines"`
+}
+
+// What a file of attestations cannot make the verifier accept.
+func TestAttestationsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(t *testing.T, b *testbundle.Bundle, d *attestationsDoc)
+		want   string
+	}{
+		"another fingerprint under the same signature": {func(_ *testing.T, _ *testbundle.Bundle, d *attestationsDoc) {
+			d.Lines[0]["fingerprint"] = d.Lines[0]["fingerprint"].(string) + "x"
+		}, "the signature of the group is not valid"},
+		"the attestation of another link": {func(_ *testing.T, _ *testbundle.Bundle, d *attestationsDoc) {
+			d.Lines[0]["identity"], d.Lines[0]["attestation"] = d.Lines[1]["identity"], d.Lines[1]["attestation"]
+			d.Lines[0]["fingerprint"] = d.Lines[1]["fingerprint"]
+		}, "the identity is not the one of the deposit leaf"},
+		"an identity the group signed, which is not the one of the deposit": {func(_ *testing.T, b *testbundle.Bundle, d *attestationsDoc) {
+			other := strings.Repeat("5a", 32)
+			d.Lines[0]["identity"], d.Lines[0]["attestation"] = other, b.GroupSign(other, d.Lines[0]["fingerprint"].(string))
+		}, "the identity is not the one of the deposit leaf"},
+		"a link of another campaign": {func(_ *testing.T, _ *testbundle.Bundle, d *attestationsDoc) {
+			d.Lines[0]["link_id"] = "rAbsentDeLaCampagne0000"
+		}, "not a link of this campaign"},
+		"a link whose code was never produced": {func(t *testing.T, b *testbundle.Bundle, d *attestationsDoc) {
+			// The third link has a deposit and an identity, and no fingerprint in the journal.
+			header, rows := codesRows(t, b.Dir)
+			link, id := "", ""
+			for _, r := range rows {
+				if r[col(header, "kind")] == "deposit" && r[col(header, "link_id")] != d.Lines[0]["link_id"] && r[col(header, "link_id")] != d.Lines[1]["link_id"] {
+					link, id = r[col(header, "link_id")], r[col(header, "identity")]
+				}
+			}
+			fp := "$2b$10$inventee"
+			d.Lines = append(d.Lines, map[string]any{"line": 3, "link_id": link, "identity": id, "fingerprint": fp, "attestation": b.GroupSign(id, fp)})
+		}, "the reading journal holds no deposit of a fingerprint"},
+		"two fingerprints for one link": {func(_ *testing.T, b *testbundle.Bundle, d *attestationsDoc) {
+			id, fp := d.Lines[0]["identity"].(string), "$2b$10$uneautre"
+			d.Lines = append(d.Lines, map[string]any{"line": 9, "link_id": d.Lines[0]["link_id"], "identity": id, "fingerprint": fp, "attestation": b.GroupSign(id, fp)})
+		}, "another fingerprint was already given"},
+		"the file of another campaign": {func(_ *testing.T, _ *testbundle.Bundle, d *attestationsDoc) { d.CampaignID = "une-autre-campagne" }, "it belongs to another campaign"},
+		"another key of the group": {func(_ *testing.T, _ *testbundle.Bundle, d *attestationsDoc) {
+			d.GroupKey = strings.Repeat("ab", 96)
+		}, "its key of the group is not the one of codes.json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := buildSynthetic(t, testbundle.Options{Lines: 3, Codes: true, Generated: true})
+			var d attestationsDoc
+			if err := json.Unmarshal(b.Attestations, &d); err != nil {
+				t.Fatal(err)
+			}
+			c.change(t, b, &d)
+			raw, _ := json.Marshal(d)
+			if err := os.WriteFile(filepath.Join(b.Dir, "attestations.json"), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			res := verifySynthetic(t, b.Dir)
+			if res.OK() || res.Report.Codes.OK || !strings.Contains(strings.Join(res.Report.Problems, "\n"), c.want) {
+				t.Fatalf("problems %v, want %q", res.Report.Problems, c.want)
+			}
+		})
+	}
+}
+
+// A file that covers a part of the campaign only is accepted, and the summary
+// counts what it leaves out; a file named to the verifier must be one; a file
+// given for a campaign without codes of the network is an anomaly.
+func TestAttestationsPartialAndNamed(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 3, Codes: true, Generated: true})
+	var d attestationsDoc
+	if err := json.Unmarshal(b.Attestations, &d); err != nil {
+		t.Fatal(err)
+	}
+	d.Lines = d.Lines[:1]
+	raw, _ := json.Marshal(d)
+	elsewhere := filepath.Join(t.TempDir(), "mes-attestations.json")
+	if err := os.WriteFile(elsewhere, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := Open(context.Background(), b.Dir, OpenOptions{Attestations: []string{elsewhere}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := w.VerifyBundle(context.Background(), Options{}, nil)
+	w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := res.Report.Codes; !res.OK() || c.Attestations != 1 || c.AttestationsOK != 1 || c.AttestationsMissing != 1 {
+		t.Fatalf("a partial file: %+v %v", c, res.Report.Problems)
+	}
+	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "1 empreintes déposées absentes des fichiers fournis") {
+		t.Fatalf("summary of a partial file:\n%s", s)
+	}
+	if _, err := Open(context.Background(), b.Dir, OpenOptions{Attestations: []string{filepath.Join(b.Dir, "codes.json")}}); err == nil {
+		t.Fatal("codes.json taken for a file of attestations")
+	}
+
+	plain := buildSynthetic(t, testbundle.Options{Lines: 3, Codes: true})
+	if err := os.WriteFile(filepath.Join(plain.Dir, "attestations.json"), b.Attestations, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := verifySynthetic(t, plain.Dir); res.OK() || !strings.Contains(strings.Join(res.Report.Problems, "\n"), "no code of this campaign was produced by the network") {
+		t.Fatalf("attestations for a campaign without codes of the network: %v", res.Report.Problems)
+	}
+}
+
+// The deposit leaf of a code the network produces names the identity the
+// network signs; any other deposit names none; and codes.json gives the key.
+func TestGeneratedDepositIdentity(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 3, Codes: true, Generated: true})
+	meta := map[string]any{}
+	raw, _ := os.ReadFile(filepath.Join(b.Dir, "codes.json"))
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
+	delete(meta, "moa_group_key")
+	raw, _ = json.Marshal(meta)
+	if err := os.WriteFile(filepath.Join(b.Dir, "codes.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if res := verifySynthetic(t, b.Dir); res.OK() || !strings.Contains(strings.Join(res.Report.Problems, "\n"), "moa_group_key") {
+		t.Fatalf("codes of the network without the key of the group: %v", res.Report.Problems)
+	}
+}
+
+func col(header []string, name string) int {
+	for i, h := range header {
+		if h == name {
+			return i
+		}
+	}
+	return -1
 }
 
 // codesRows reads codes.csv as its header and its rows.
