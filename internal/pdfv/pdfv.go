@@ -81,10 +81,20 @@ type BundleDoc struct {
 	ResultChecked, ResultOK bool
 	ResultRows, Corrections int
 	TokenOrderOK            bool
-	Problems                []string
-	TreeRows                []TreeRow
-	Files                   []FileRow
-	OK                      bool
+	// Codes: the deposits and reading events of a campaign of confidential
+	// codes (CodesChecked), and the key that signs the reading journal.
+	CodesChecked, CodesOK                                      bool
+	CodeDeposits, CodeDepositsOK, CodeReadings, CodeReadingsOK int
+	CodeLinksRead                                              int
+	// Renewed links: the orders of renewal and the messages that carry the
+	// new links; then the events of the journal of the campaign.
+	CodeRenewals, CodeRenewalsOK, CodeRenewalLines, CodeRenewalLinesOK int
+	CampaignEvents, CampaignEventsOK                                   int
+	CodeJournalKey                                                     string
+	Problems                                                           []string
+	TreeRows                                                           []TreeRow
+	Files                                                              []FileRow
+	OK                                                                 bool
 }
 
 // Leaf is one verified leaf of a line.
@@ -214,6 +224,18 @@ func WriteBundle(path string, b BundleDoc) error {
 		lignes = fmt.Sprintf("Lignes : feuilles recalculées, place dans l'arbre (dont %d corrigées par un événement postérieur, scellé à son tour)", b.Corrections)
 	}
 	d.row(w, []string{lignes, n(b.Lines), n(b.LinesOK), n(b.LinesKO)}, b.LinesKO > 0)
+	if b.CodesChecked {
+		d.row(w, []string{"Codes confidentiels, dépôts : feuilles recalculées, message de la ligne", n(b.CodeDeposits), n(b.CodeDepositsOK), n(b.CodeDeposits - b.CodeDepositsOK)}, b.CodeDeposits != b.CodeDepositsOK)
+		d.row(w, []string{fmt.Sprintf("Codes confidentiels, lectures : feuilles recalculées, événements signés par le service de lecture (%s liens lus)", n(b.CodeLinksRead)),
+			n(b.CodeReadings), n(b.CodeReadingsOK), n(b.CodeReadings - b.CodeReadingsOK)}, b.CodeReadings != b.CodeReadingsOK || !b.CodesOK)
+		if b.CodeRenewals > 0 {
+			d.row(w, []string{"Liens renouvelés, ordres : feuilles recalculées, ancien lien et dépôt du nouveau", n(b.CodeRenewals), n(b.CodeRenewalsOK), n(b.CodeRenewals - b.CodeRenewalsOK)}, b.CodeRenewals != b.CodeRenewalsOK)
+			d.row(w, []string{"Liens renouvelés, messages : feuilles recalculées", n(b.CodeRenewalLines), n(b.CodeRenewalLinesOK), n(b.CodeRenewalLines - b.CodeRenewalLinesOK)}, b.CodeRenewalLines != b.CodeRenewalLinesOK)
+		}
+	}
+	if b.CampaignEvents > 0 {
+		d.row(w, []string{"Journal de campagne : feuilles recalculées, événements chaînés", n(b.CampaignEvents), n(b.CampaignEventsOK), n(b.CampaignEvents - b.CampaignEventsOK)}, b.CampaignEvents != b.CampaignEventsOK)
+	}
 	d.row(w, []string{"Arbres : racines reconstruites, chaînage", n(b.Trees), n(b.TreesOK), n(b.TreesKO)}, b.TreesKO > 0)
 	d.row(w, []string{"Jetons RFC 3161 : signature, racine couverte, autorité reconnue", n(b.Tokens), n(b.TokensOK), n(b.TokensKO)}, b.TokensKO > 0)
 	if b.Tokens > 0 {

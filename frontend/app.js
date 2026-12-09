@@ -331,6 +331,7 @@ function renderResult() {
     if (rep.OriginalSHA256) items.push(checkItem(null, t('check.original.title'), t('check.original.text'), '', `<div class="mono">${esc(rep.OriginalSHA256)}</div>`));
     const linesText = (rep.LinesKO === 0 ? t('check.lines.ok', { n: fmtNum(rep.Lines) }) : t('check.lines.ko', { ko: fmtNum(rep.LinesKO), n: fmtNum(rep.Lines) })) + (rep.Corrections ? ' ' + t('check.lines.corrections', { n: fmtNum(rep.Corrections) }) : '');
     items.push(checkItem(rep.LinesKO === 0, t('check.lines.title'), linesText));
+    if (rep.Codes) items.push(checkItem(rep.Codes.OK, t('check.codes.title'), rep.Codes.OK ? t('check.codes.ok', { deposits: fmtNum(rep.Codes.Deposits), readings: fmtNum(rep.Codes.Readings), read: fmtNum(rep.Codes.LinksRead) }) + (rep.Codes.Renewals ? ' ' + t('check.codes.renewals', { n: fmtNum(rep.Codes.Renewals) }) : '') + (rep.Codes.Events ? ' ' + t('check.codes.events', { n: fmtNum(rep.Codes.Events) }) : '') : t('check.codes.ko')));
     if (rep.ResultChecked) items.push(checkItem(rep.ResultOK, t('check.result.title'), rep.ResultOK ? t('check.result.ok', { n: fmtNum(rep.ResultRows) }) : t('check.result.ko')));
     else items.push(checkItem(null, t('check.result.title'), t('check.result.none')));
     items.push(checkItem(rep.TreesKO === 0, t('check.trees.title'), rep.TreesKO === 0 ? t('check.trees.ok', { n: fmtNum(rep.Trees) }) : t('check.trees.ko', { ko: fmtNum(rep.TreesKO), n: fmtNum(rep.Trees) })));
@@ -841,6 +842,7 @@ async function loadTimeline() {
         if (it.stage === 'open') label = t('timeline.open');
         else if (it.stage === 'close') label = t('timeline.close');
         else if (it.stage === 'emission') label = t('timeline.emission', { seq: it.seq, n: fmtNum(it.messages) });
+        else if (it.stage === 'secret') label = t('timeline.secret', { seq: it.seq, n: fmtNum(it.messages) });
         else label = t('timeline.delivery', { seq: it.seq, n: fmtNum(it.messages) });
         return `<li class="${esc(it.stage)}"><span class="tl-time">${esc(fmtDate(it.time))}</span><span class="tl-utc advanced-only" style="display:inline">${document.body.classList.contains('advanced') ? esc(fmtUTC(it.time)) : ''}</span><div class="tl-label">${esc(label)}</div>
             <div class="tl-adv advanced-only">${esc(it.name)} · ${esc(t('common.root'))} <code>${esc(short(it.root, 24))}</code> · ${esc(it.tsa)} ${esc(it.serial)}${it.stellar ? ` · <a data-tx="${esc(it.stellar)}" data-i="${i}">${esc(t('timeline.explorer'))}</a>` : ''}</div></li>`;

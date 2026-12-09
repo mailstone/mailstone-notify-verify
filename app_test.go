@@ -45,7 +45,7 @@ func TestCheckToken(t *testing.T) {
 		t.Fatal("a CSV is not a token")
 	}
 	f := a.GetFormats()
-	if len(f.Leaves) != 6 || f.Rules.Tree == "" { // open v1 and v2, emission, delivery, link, close
+	if len(f.Leaves) != 8 || f.Rules.Tree == "" { // open v1 and v2, emission, delivery, link, code deposit, reading event, close
 		t.Fatalf("formats %+v", f)
 	}
 	_ = os.Remove

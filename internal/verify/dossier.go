@@ -31,12 +31,12 @@ type Rules struct {
 	Stellar string `json:"stellar"`
 }
 
-// FormatRules returns the rules and the five leaf formats.
+// FormatRules returns the rules and the leaf formats.
 func FormatRules() (Rules, []LeafFormat) {
 	r := Rules{
 		Leaf:    "Une feuille est le SHA-256 (hexadécimal) d'un texte UTF-8 : le préfixe, puis les champs dans l'ordre, séparés par un saut de ligne (LF), sans saut de ligne final.",
 		Tree:    "Les feuilles d'un arbre sont rangées par index ; chaque nœud est le SHA-256 des 32 octets du nœud gauche suivis des 32 octets du nœud droit ; un nœud sans voisin est apparié à lui-même ; la racine d'un arbre d'une seule feuille est cette feuille.",
-		Link:    "À l'index 0 de chaque arbre d'émission ou d'acheminement se trouve la feuille de lien : préfixe mailstone-notify/link/v1 et les champs prev_tree_seq, prev_root, prev_tsa_sha256 (SHA-256 du fichier .tsr de l'arbre précédent).",
+		Link:    "À l'index 0 de chaque arbre d'émission, d'acheminement ou des codes se trouve la feuille de lien : préfixe mailstone-notify/link/v1 et les champs prev_tree_seq, prev_root, prev_tsa_sha256 (SHA-256 du fichier .tsr de l'arbre précédent).",
 		Token:   "Le jeton RFC 3161 de l'arbre horodate sa racine : l'empreinte signée (messageImprint) est la racine, octets bruts ; la signature CMS et la chaîne de certificats se vérifient jusqu'à une autorité reconnue.",
 		Stellar: "La transaction Stellar de l'arbre porte la racine en mémo (MEMO_HASH, 32 octets) ; elle se lit sur tout serveur Horizon ou explorateur public.",
 	}
@@ -46,6 +46,8 @@ func FormatRules() (Rules, []LeafFormat) {
 		{Kind: "emission", Prefix: leafv.Emission, Fields: leafv.EmissionFields},
 		{Kind: "delivery", Prefix: leafv.Delivery, Fields: leafv.DeliveryFields},
 		{Kind: "link", Prefix: leafv.Link, Fields: leafv.LinkFields},
+		{Kind: "secret_deposit", Prefix: leafv.SecretDeposit, Fields: leafv.SecretDepositFields},
+		{Kind: "secret_reading", Prefix: leafv.SecretReading, Fields: leafv.SecretReadingFields},
 		{Kind: "close", Prefix: leafv.Close, Fields: leafv.CloseFields},
 	}
 }

@@ -24,6 +24,30 @@ const (
 // Several campaigns drawn from one file carry the same value.
 const OpenV2 = "mailstone-notify/open/v2"
 
+// Leaves of a campaign of confidential codes: the deposit of a sealed code
+// at the reading service, and an event of that service's journal about a link.
+const (
+	SecretDeposit = "mailstone-notify/secret-deposit/v1"
+	SecretReading = "mailstone-notify/secret-reading/v1"
+	// SecretRenewal is the order of a renewal: a recipient gets a new secret
+	// behind a new link, and the former link is revoked.
+	SecretRenewal = "mailstone-notify/secret-renewal/v1"
+	// CampaignEvent is one event of the journal of the campaign: something
+	// asked of it, or a change of its state, chained to the event before.
+	CampaignEvent = "mailstone-notify/campaign-event/v1"
+)
+
+// Field order of the two leaves of the codes.
+var (
+	SecretDepositFields = []string{"campaign_id", "ms_id", "recipient_email", "link_id", "content", "document_sha256", "sealed_sha256", "sealed_size",
+		"exact_message_hash", "message_hash", "max_reads", "expires_at", "deposited_at"}
+	SecretReadingFields = []string{"campaign_id", "ms_id", "link_id", "deposit_leaf", "event_kind", "event_at", "journal_seq",
+		"journal_event_hash", "journal_key"}
+	SecretRenewalFields = []string{"campaign_id", "ms_id", "recipient_email", "renewal_no", "former_ms_id", "former_link_id", "new_ms_id", "new_link_id",
+		"new_deposit_leaf", "requested_by", "requested_at", "send_after", "notice"}
+	CampaignEventFields = []string{"campaign_id", "seq", "prev_leaf", "event", "actor", "at", "outcome", "reason", "detail"}
+)
+
 // Field order of each kind.
 var (
 	EmissionFields = []string{"campaign_id", "ms_id", "recipient_email", "customer_ref", "message_id", "content_hash",
@@ -56,6 +80,14 @@ func KnownFormat(prefix string) ([]string, bool) {
 		return OpenV2Fields, true
 	case Close:
 		return CloseFields, true
+	case SecretDeposit:
+		return SecretDepositFields, true
+	case SecretReading:
+		return SecretReadingFields, true
+	case SecretRenewal:
+		return SecretRenewalFields, true
+	case CampaignEvent:
+		return CampaignEventFields, true
 	}
 	return nil, false
 }

@@ -114,6 +114,12 @@ type Report struct {
 	// Corrections counts the lines whose outcome was corrected by a later
 	// event (a refusal then a delivery, both sealed).
 	Corrections int
+	// RenewalLines counts the messages that carry a renewed link
+	// (preuve-renouvellements.csv), RenewalLinesOK those whose leaves verify.
+	RenewalLines, RenewalLinesOK int
+	// JournalEvents counts the events of the journal of the campaign
+	// (journal-campagne.csv), with or without codes.
+	JournalEvents, JournalEventsOK int
 	// ResultChecked says resultat.csv was compared with the proven facts
 	// (status and date of every line, no line missing on either side, the
 	// line count the opening leaf announced); ResultOK says it agreed.
@@ -122,6 +128,9 @@ type Report struct {
 	ResultOK      bool
 	// TokenOrderOK says the tokens follow the order of the trees.
 	TokenOrderOK bool
+	// Codes is what the verification of codes.csv found (nil: the campaign
+	// is not one of confidential codes).
+	Codes *CodesReport
 }
 
 // TreeResult is what was found for one tree, for the procès-verbal.
@@ -223,8 +232,11 @@ func loadRecord(fsys fs.FS, name string) (*Record, error) {
 func (b *Bundle) ReadFile(name string) ([]byte, error) { return fsx.ReadFile(b.FS, name) }
 
 // ForEachRow streams preuve.csv.
-func (b *Bundle) ForEachRow(fn func(Row) error) error {
-	f, err := b.FS.Open("preuve.csv")
+func (b *Bundle) ForEachRow(fn func(Row) error) error { return b.forEachRowOf("preuve.csv", fn) }
+
+// forEachRowOf streams a file of the format of preuve.csv.
+func (b *Bundle) forEachRowOf(name string, fn func(Row) error) error {
+	f, err := b.FS.Open(name)
 	if err != nil {
 		return err
 	}
@@ -371,20 +383,10 @@ func (b *Bundle) LeavesOf(t *Tree) ([]string, error) {
 func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, progress func(string)) (*Report, error) {
 	rep := &Report{MessagesChecked: b.Messages != nil}
 	facts := map[string]provenFact{}
-	err := b.ForEachRow(func(row Row) error {
-		rep.Lines++
-		facts[row["ms_id"]] = factOf(row)
-		if row["correction_leaf"] != "" {
-			rep.Corrections++
-		}
-		if probs := b.CheckRow(row); len(probs) > 0 {
-			rep.LinesKO++
-			if len(rep.Problems) < 50 {
-				rep.problem("line %s: %s", row["ms_id"], strings.Join(probs, "; "))
-			}
-		} else {
-			rep.LinesOK++
-		}
+	withCodes := fsx.Exists(b.FS, CodesFile)
+	messageHash := map[string]string{}
+	// checkMessage compares the message kept for a row with its leaves.
+	checkMessage := func(row Row) {
 		if rep.MessagesChecked && row["message_hash"] != "" {
 			rep.Messages++
 			m, err := b.Message(row)
@@ -408,6 +410,25 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 				rep.MessagesOK++
 			}
 		}
+	}
+	err := b.ForEachRow(func(row Row) error {
+		rep.Lines++
+		facts[row["ms_id"]] = factOf(row)
+		if withCodes {
+			messageHash[row["ms_id"]] = row["message_hash"]
+		}
+		if row["correction_leaf"] != "" {
+			rep.Corrections++
+		}
+		if probs := b.CheckRow(row); len(probs) > 0 {
+			rep.LinesKO++
+			if len(rep.Problems) < 50 {
+				rep.problem("line %s: %s", row["ms_id"], strings.Join(probs, "; "))
+			}
+		} else {
+			rep.LinesOK++
+		}
+		checkMessage(row)
 		if rep.Lines%100000 == 0 && progress != nil {
 			progress(fmt.Sprintf("%d lines checked", rep.Lines))
 		}
@@ -416,11 +437,40 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 	if err != nil {
 		return rep, err
 	}
+	// The leaves of the codes take their place in their trees before the
+	// trees are rebuilt.
+	// The messages that carry a renewed link are lines added to the campaign
+	// after those of the customer's file: their proof has its own file, of
+	// the format of preuve.csv, and their leaves sit in the same trees.
+	renewalHash := map[string]string{}
+	if withCodes && fsx.Exists(b.FS, RenewalsProofFile) {
+		err := b.forEachRowOf(RenewalsProofFile, func(row Row) error {
+			rep.RenewalLines++
+			if _, twice := messageHash[row["ms_id"]]; twice {
+				rep.problem("%s: line %s is also a line of preuve.csv", RenewalsProofFile, row["ms_id"])
+			}
+			renewalHash[row["ms_id"]] = row["message_hash"]
+			if probs := b.CheckRow(row); len(probs) > 0 {
+				if len(rep.Problems) < 50 {
+					rep.problem("%s: line %s: %s", RenewalsProofFile, row["ms_id"], strings.Join(probs, "; "))
+				}
+			} else {
+				rep.RenewalLinesOK++
+			}
+			checkMessage(row)
+			return nil
+		})
+		if err != nil {
+			return rep, err
+		}
+	}
+	b.checkCodes(rep, messageHash, renewalHash)
+	b.checkCampaignJournal(rep)
 	names := make([]string, 0, len(b.Trees))
 	for n := range b.Trees {
 		names = append(names, n)
 	}
-	rank := map[string]int{"open": 0, "emission": 1, "delivery": 2, "close": 3}
+	rank := map[string]int{"open": 0, "emission": 1, "delivery": 2, "secret": 3, "journal": 4, "close": 5}
 	sort.Slice(names, func(i, j int) bool {
 		a, c := b.Trees[names[i]], b.Trees[names[j]]
 		if a.Stage != c.Stage {

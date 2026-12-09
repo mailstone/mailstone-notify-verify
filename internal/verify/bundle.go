@@ -3,6 +3,8 @@ package verify
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
@@ -82,6 +84,42 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		lignes += fmt.Sprintf(" · %d corrigées par un événement postérieur", rep.Corrections)
 	}
 	out = append(out, lignes)
+	if c := rep.Codes; c != nil {
+		state := "feuilles recalculées, événements signés par le service de lecture"
+		if !c.OK {
+			state = "NON CONFORME"
+		}
+		out = append(out, fmt.Sprintf("codes    %d dépôts · %d événements de lecture · %d liens lus · %s", c.Deposits, c.Readings, c.LinksRead, state))
+		if c.ByContent["document"]+c.ByContent["both"] > 0 {
+			out = append(out, fmt.Sprintf("  · contenu des liens : %d code seul, %d document seul, %d code et document",
+				c.ByContent["code"], c.ByContent["document"], c.ByContent["both"]))
+		}
+		if c.ByContent["generated"] > 0 {
+			out = append(out, fmt.Sprintf("  · %d liens dont le code est créé à la lecture (aucun code déposé)", c.ByContent["generated"]))
+		}
+		if len(c.ByEvent) > 0 {
+			kinds := make([]string, 0, len(c.ByEvent))
+			for k := range c.ByEvent {
+				kinds = append(kinds, k)
+			}
+			sort.Strings(kinds)
+			parts := make([]string, 0, len(kinds))
+			for _, k := range kinds {
+				parts = append(parts, fmt.Sprintf("%s %d", k, c.ByEvent[k]))
+			}
+			out = append(out, "  · événements : "+strings.Join(parts, ", "))
+		}
+		if c.JournalKey != "" {
+			out = append(out, "  · clé du journal des lectures (SHA-256) : "+c.JournalKey)
+		}
+		if c.Renewals > 0 {
+			out = append(out, fmt.Sprintf("  · liens renouvelés : %d ordres de renouvellement, %d conformes ; %d messages de nouveau lien, %d conformes",
+				c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK))
+		}
+	}
+	if rep.JournalEvents > 0 {
+		out = append(out, fmt.Sprintf("journal  %d événements de campagne chaînés · %d conformes", rep.JournalEvents, rep.JournalEventsOK))
+	}
 	out = append(out, fmt.Sprintf("arbres   %d · %d racines reconstruites · %d en échec", rep.Trees, rep.TreesOK, rep.TreesKO))
 	out = append(out, fmt.Sprintf("jetons   %d · %d valides et couvrant leur racine · %d en échec", rep.Tokens, rep.TokensOK, rep.TokensKO))
 	if rep.Tokens > 0 {
@@ -136,6 +174,12 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
 		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK, OriginalSHA256: rep.OriginalSHA256,
 		ResultChecked: rep.ResultChecked, ResultOK: rep.ResultOK, ResultRows: rep.ResultRows, Corrections: rep.Corrections, TokenOrderOK: rep.TokenOrderOK}
+	if c := rep.Codes; c != nil {
+		doc.CodesChecked, doc.CodesOK, doc.CodeDeposits, doc.CodeDepositsOK = true, c.OK, c.Deposits, c.DepositsOK
+		doc.CodeReadings, doc.CodeReadingsOK, doc.CodeLinksRead, doc.CodeJournalKey = c.Readings, c.ReadingsOK, c.LinksRead, c.JournalKey
+		doc.CodeRenewals, doc.CodeRenewalsOK, doc.CodeRenewalLines, doc.CodeRenewalLinesOK = c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK
+	}
+	doc.CampaignEvents, doc.CampaignEventsOK = rep.JournalEvents, rep.JournalEventsOK
 	if rep.Seal != nil && rep.Seal.Signed {
 		doc.Seal = pdfv.SealRow{Present: true, OK: rep.SealOK, Signer: rep.Seal.Signer + " (" + rep.Seal.SignerOrg + ")", Issuer: rep.Seal.Issuer,
 			SignedAt: "-", FilesNamed: rep.SealFiles, Note: rep.Seal.SignatureNote}

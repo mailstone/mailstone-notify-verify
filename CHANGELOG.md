@@ -4,6 +4,32 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+### Ajouté
+
+- **Campagnes de codes et de documents confidentiels** : quand l'archive contient `codes.csv` et `codes.json`,
+  l'outil vérifie aussi la preuve de ces secrets. Un dépôt dit ce que porte son lien (`content` : un code, un
+  document, ou les deux), l'empreinte du document remis (`document_sha256`, à comparer au fichier que
+  l'émetteur détient) et la taille du chiffré (`sealed_size`). Chaque dépôt (`mailstone-notify/secret-deposit/v1`) et chaque événement de lecture
+  (`mailstone-notify/secret-reading/v1`) est recalculé et retrouvé à sa place dans son arbre (étape `secret`,
+  chaînée, horodatée et ancrée comme les autres). Le dépôt est rapproché du message de sa ligne ; l'événement de
+  lecture, de son dépôt. L'empreinte de chaque événement du journal des lectures est recalculée
+  (`msn-secret/journal:v1`) et sa signature Ed25519 vérifiée avec la clé publiée dans `codes.json` ; deux
+  événements consécutifs doivent se chaîner ; aucun lien n'est lu plus de fois qu'autorisé ni après son
+  échéance ; chaque ligne émise a son dépôt. Le résumé, l'application et le procès-verbal comptent les dépôts,
+  les événements par nature et les liens lus, et donnent l'empreinte de la clé du journal. Un dossier sans
+  codes se vérifie comme avant.
+- **Liens renouvelés** : l'ordre de chaque renouvellement (`mailstone-notify/secret-renewal/v1`, ligne `renewal` de
+  `codes.csv`) est recalculé et retrouvé dans son arbre ; il doit désigner un lien déposé pour le message qu'il
+  nomme, puis la feuille de dépôt du nouveau lien, et les renouvellements d'une même ligne doivent se suivre. Le
+  message qui porte le nouveau lien est prouvé par `preuve-renouvellements.csv`, vérifié comme `preuve.csv`
+  (feuilles, arbres, message reconstitué). Les lignes de `resultat.csv` restent celles du fichier d'entrée.
+- **Journal de campagne** : chaque événement de `journal-campagne.csv` (`mailstone-notify/campaign-event/v1`) est
+  recalculé et retrouvé dans son arbre ; les événements doivent se chaîner, numérotés sans trou, chacun portant la
+  feuille du précédent. Un événement retiré, ajouté, déplacé ou modifié fait échouer la vérification. Une campagne
+  sans code ni document confidentiel a désormais son journal elle aussi : ses événements sont dans des arbres
+  d'étape `journal`, vérifiés de la même façon, et le résumé comme le procès-verbal en donnent le compte. Une archive
+  qui porte un tel journal ne se vérifie qu'à partir de cette version.
+
 ### Sécurité
 
 - Dépendances montées pour solder les avis de sécurité ouverts sur le dépôt : Wails 2.13.0 (et, par lui, Echo
