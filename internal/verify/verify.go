@@ -82,6 +82,10 @@ type OpenOptions struct {
 	// verification fingerprints (codes produced by the network); none looks
 	// for them in the deliverable and beside it.
 	Attestations []string
+	// NamedAttestationsOnly: no file is looked for; only those of
+	// Attestations are read. The desktop application asks for it: there the
+	// operator gives the file, and sees which one was checked.
+	NamedAttestationsOnly bool
 }
 
 // Workspace is an opened deliverable.
@@ -152,9 +156,11 @@ func Open(ctx context.Context, path string, opts OpenOptions) (*Workspace, error
 	if w.Archive {
 		beside = filepath.Dir(path)
 	}
-	if b.Attestations, err = b.FindAttestations(opts.Attestations, beside); err != nil {
-		w.Close()
-		return nil, err
+	if len(opts.Attestations) > 0 || !opts.NamedAttestationsOnly {
+		if b.Attestations, err = b.FindAttestations(opts.Attestations, beside); err != nil {
+			w.Close()
+			return nil, err
+		}
 	}
 	for _, t := range b.RecordTrees() {
 		b.Trees[t.Name] = t

@@ -93,6 +93,9 @@ type BundleDoc struct {
 	// link was renewed; the attempts refused and the links revoked.
 	CodeRecipients, CodeRecipientsRead, CodeRecipientsRenewed int
 	CodeRefused, CodeRevoked                                  int
+	// Confirmation by SMS: the codes asked for, those handed to the carrier,
+	// those typed and recognised, those refused, those that could not be sent.
+	SMSRequested, SMSSent, SMSConfirmed, SMSRefused, SMSFailed int
 	// Renewed links: the orders of renewal and the messages that carry the
 	// new links; then the events of the journal of the campaign.
 	CodeRenewals, CodeRenewalsOK, CodeRenewalLines, CodeRenewalLinesOK int
@@ -107,10 +110,12 @@ type BundleDoc struct {
 	CodeGroupName                                     string
 	AttestationsChecked                               bool
 	Attestations, AttestationsOK, AttestationsMissing int
-	Problems                                          []string
-	TreeRows                                          []TreeRow
-	Files                                             []FileRow
-	OK                                                bool
+	// AttestationSources: the files the issuer gave, named SHA256 included.
+	AttestationSources []FileRow
+	Problems           []string
+	TreeRows           []TreeRow
+	Files              []FileRow
+	OK                 bool
 }
 
 // Leaf is one verified leaf of a line.
@@ -262,8 +267,12 @@ func WriteBundle(path string, b BundleDoc) error {
 	pdf.Ln(2)
 	if b.OK {
 		stellar := ""
-		if b.Exec.Stellar {
+		// An archive may carry no Stellar anchor at all: saying "0 confirmed"
+		// would read as a failure.
+		if b.Exec.Stellar && b.Stellar > 0 {
 			stellar = fmt.Sprintf(", %d transactions Stellar confirmées", b.StellarOK)
+		} else if b.Exec.Stellar {
+			stellar = ", aucun ancrage Stellar dans cette archive"
 		}
 		messages := ""
 		if b.MessagesChecked {
@@ -278,99 +287,117 @@ func WriteBundle(path string, b BundleDoc) error {
 	d.execution(b.Exec)
 
 	d.h2("Résultats")
-	w := []float64{100, 26, 24, 24}
-	d.head(w, []string{"Contrôle", "Vérifiés", "Conformes", "En échec"})
-	lignes := "Lignes : feuilles recalculées, place dans l'arbre"
-	if b.Corrections > 0 {
-		lignes = fmt.Sprintf("Lignes : feuilles recalculées, place dans l'arbre (dont %d corrigées par un événement postérieur, scellé à son tour)", b.Corrections)
-	}
-	d.row(w, []string{lignes, n(b.Lines), n(b.LinesOK), n(b.LinesKO)}, b.LinesKO > 0)
-	if b.CodesChecked {
-		d.row(w, []string{"Codes confidentiels, dépôts : feuilles recalculées, message de la ligne", n(b.CodeDeposits), n(b.CodeDepositsOK), n(b.CodeDeposits - b.CodeDepositsOK)}, b.CodeDeposits != b.CodeDepositsOK)
-		d.row(w, []string{fmt.Sprintf("Codes confidentiels, lectures : feuilles recalculées, événements signés par le service de lecture (%s liens lus)", n(b.CodeLinksRead)),
-			n(b.CodeReadings), n(b.CodeReadingsOK), n(b.CodeReadings - b.CodeReadingsOK)}, b.CodeReadings != b.CodeReadingsOK || !b.CodesOK)
-		d.row(w, []string{fmt.Sprintf("Codes confidentiels, lecture par destinataire : %s ont lu leur lien, %s ne l'ont pas lu ; %s tentatives refusées, %s liens révoqués par l'émetteur, %s destinataires au lien renouvelé",
-			n(b.CodeRecipientsRead), n(b.CodeRecipients-b.CodeRecipientsRead), n(b.CodeRefused), n(b.CodeRevoked), n(b.CodeRecipientsRenewed)), n(b.CodeRecipients), "", ""}, false)
-		if b.CodeRenewals > 0 {
-			d.row(w, []string{"Liens renouvelés, ordres : feuilles recalculées, ancien lien et dépôt du nouveau", n(b.CodeRenewals), n(b.CodeRenewalsOK), n(b.CodeRenewals - b.CodeRenewalsOK)}, b.CodeRenewals != b.CodeRenewalsOK)
-			d.row(w, []string{"Liens renouvelés, messages : feuilles recalculées", n(b.CodeRenewalLines), n(b.CodeRenewalLinesOK), n(b.CodeRenewalLines - b.CodeRenewalLinesOK)}, b.CodeRenewalLines != b.CodeRenewalLinesOK)
+	d.checksHead()
+	num := func(total, ok int) [3]string { return [3]string{n(total), n(ok), n(total - ok)} }
+	word := func(ok bool, good string) [3]string {
+		if ok {
+			return [3]string{"", good, ""}
 		}
+		return [3]string{"", "EN ÉCHEC", ""}
 	}
-	if b.CodesChecked && b.CodeGroupKey != "" {
-		s := "reconnue"
-		switch {
-		case !b.CodeGroupKnown:
-			s = "NON RECONNUE"
-		case b.CodeGroupAdded:
-			s = "ajoutée"
+	state := func(ok bool) int {
+		if ok {
+			return checkOK
 		}
-		d.row(w, []string{"Codes créés par le réseau, " + GroupLine(b.CodeGroupKnown, b.CodeGroupAdded, b.CodeGroupName) + " (SHA-256 de la clé : " + b.CodeGroupKey + ")", "", s, ""}, !b.CodeGroupKnown)
+		return checkKO
 	}
-	if b.CodesChecked && b.AttestationsChecked {
-		label := "Codes créés par le réseau, attestations : signature du groupe sur chaque empreinte, identité du dépôt"
-		if b.AttestationsMissing > 0 {
-			label += fmt.Sprintf(" (%s empreintes déposées absentes des fichiers fournis)", n(b.AttestationsMissing))
-		}
-		d.row(w, []string{label, n(b.Attestations), n(b.AttestationsOK), n(b.Attestations - b.AttestationsOK)}, b.Attestations != b.AttestationsOK)
-	}
-	if b.CampaignEvents > 0 {
-		d.row(w, []string{"Journal de campagne : feuilles recalculées, événements chaînés", n(b.CampaignEvents), n(b.CampaignEventsOK), n(b.CampaignEvents - b.CampaignEventsOK)}, b.CampaignEvents != b.CampaignEventsOK)
-	}
-	d.row(w, []string{"Arbres : racines reconstruites, chaînage", n(b.Trees), n(b.TreesOK), n(b.TreesKO)}, b.TreesKO > 0)
-	jetons := "Jetons RFC 3161 : signature, racine couverte, autorité reconnue"
-	if b.TokensUntrusted > 0 {
-		jetons += fmt.Sprintf(" (%s signés par une autorité que l'outil ne reconnaît pas : %s)", n(b.TokensUntrusted), strings.Join(b.UntrustedSigners, ", "))
-	}
-	d.row(w, []string{jetons, n(b.Tokens), n(b.TokensOK), n(b.TokensKO)}, b.TokensKO > 0)
-	if b.Tokens > 0 {
-		s := "vérifié"
-		if !b.TokenOrderOK {
-			s = "EN ÉCHEC"
-		}
-		d.row(w, []string{"Ordre des horodatages : ouverture, arbres par séquence, clôture", "", s, ""}, !b.TokenOrderOK)
-	}
-	if b.ResultChecked {
-		s := "conforme"
-		if !b.ResultOK {
-			s = "EN ÉCHEC"
-		}
-		d.row(w, []string{"Fichier de résultat : statut et date de chaque ligne conformes aux faits prouvés, lignes annoncées au complet", n(b.ResultRows), s, ""}, !b.ResultOK)
-	}
-	if b.Exec.Stellar {
-		d.row(w, []string{"Transactions Stellar : existence, succès, mémo = racine", n(b.Stellar), n(b.StellarOK), n(b.Stellar - b.StellarOK)}, b.Stellar != b.StellarOK)
-	} else {
-		d.row(w, []string{"Transactions Stellar", "non interrogées", "-", "-"}, false)
-	}
-	if b.ClosingChecked {
-		s := "vérifiées"
-		if !b.ClosingOK {
-			s = "EN ÉCHEC"
-		}
-		d.row(w, []string{"Ouverture et clôture : feuilles, empreintes des fichiers livrés", "", s, ""}, !b.ClosingOK)
-	}
+
+	d.group("Messages et destinataires")
 	if b.MessagesChecked {
-		d.row(w, []string{"Messages : reconstitués, empreinte = message_hash, destinataire, pièces", n(b.Messages), n(b.MessagesOK), n(b.MessagesKO + b.MessagesAbsent)}, b.MessagesKO+b.MessagesAbsent > 0)
+		d.check(state(b.MessagesKO+b.MessagesAbsent == 0), "Messages", "reconstitués octet pour octet, empreinte = message_hash, destinataire, pièces", nil,
+			[3]string{n(b.Messages), n(b.MessagesOK), n(b.MessagesKO + b.MessagesAbsent)})
 	} else {
-		d.row(w, []string{"Messages", "non fournis", "-", "-"}, false)
+		d.check(checkNone, "Messages", "", []detail{{text: "Archive des messages non fournie : contrôle non fait."}}, [3]string{})
 	}
 	if b.ReceivedChecked {
-		s := "vérifiés"
-		if !b.ReceivedOK {
-			s = "EN ÉCHEC"
-		}
-		d.row(w, []string{"Fichiers reçus (recu/, pieces.csv) contre la feuille d'ouverture", "", s, ""}, !b.ReceivedOK)
+		d.check(state(b.ReceivedOK), "Fichiers reçus du client", "recu/ et pieces.csv contre la feuille d'ouverture", nil, word(b.ReceivedOK, "vérifiés"))
 	}
 	if b.OriginalSHA256 != "" {
-		d.row(w, []string{"Fichier d'origine du client : empreinte scellée à l'ouverture (à comparer)", "", "relevée", ""}, false)
+		d.check(checkInfo, "Fichier d'origine du client", "empreinte scellée à l'ouverture, à comparer avec celle du fichier d'origine", []detail{{text: b.OriginalSHA256, mono: true}}, [3]string{"", "relevée", ""})
+	}
+	var corrections []detail
+	if b.Corrections > 0 {
+		corrections = []detail{{text: fmt.Sprintf("Dont %s lignes corrigées par un événement postérieur, scellé à son tour.", n(b.Corrections))}}
+	}
+	d.check(state(b.LinesKO == 0), "Faits de chaque destinataire", "feuilles d'émission et d'acheminement recalculées, place dans l'arbre", corrections, [3]string{n(b.Lines), n(b.LinesOK), n(b.LinesKO)})
+	if b.ResultChecked {
+		d.check(state(b.ResultOK), "Fichier de résultat", "statut et date de chaque ligne conformes aux faits prouvés, lignes annoncées au complet", nil,
+			[3]string{n(b.ResultRows), word(b.ResultOK, "conforme")[1], ""})
+	}
+
+	if b.CodesChecked {
+		d.group("Codes confidentiels")
+		d.check(state(b.CodeDeposits == b.CodeDepositsOK), "Dépôts des liens", "feuilles recalculées, message de la ligne", nil, num(b.CodeDeposits, b.CodeDepositsOK))
+		d.check(state(b.CodeReadings == b.CodeReadingsOK && b.CodesOK), "Événements de lecture", "feuilles recalculées, événements signés par le service de lecture",
+			[]detail{{text: fmt.Sprintf("%s liens lus.", n(b.CodeLinksRead))}}, num(b.CodeReadings, b.CodeReadingsOK))
+		d.check(checkInfo, "Lecture par destinataire", "", []detail{
+			{text: fmt.Sprintf("%s ont lu leur lien, %s ne l'ont pas lu.", n(b.CodeRecipientsRead), n(b.CodeRecipients-b.CodeRecipientsRead))},
+			{text: fmt.Sprintf("%s tentatives refusées · %s liens révoqués par l'émetteur · %s destinataires au lien renouvelé.", n(b.CodeRefused), n(b.CodeRevoked), n(b.CodeRecipientsRenewed))},
+		}, [3]string{n(b.CodeRecipients), "", ""})
+		if b.SMSRequested+b.SMSSent+b.SMSConfirmed+b.SMSRefused+b.SMSFailed > 0 {
+			d.check(checkInfo, "Confirmation par SMS", "", []detail{
+				{text: fmt.Sprintf("%s codes de confirmation demandés, %s remis à l'opérateur de SMS, %s saisis et reconnus.", n(b.SMSRequested), n(b.SMSSent), n(b.SMSConfirmed))},
+				{text: fmt.Sprintf("%s saisies refusées (code incorrect, expiré ou épuisé) · %s envois échoués.", n(b.SMSRefused), n(b.SMSFailed))},
+			}, [3]string{n(b.SMSRequested), "", ""})
+		}
+		if b.CodeRenewals > 0 {
+			d.check(state(b.CodeRenewals == b.CodeRenewalsOK), "Liens renouvelés, ordres", "feuilles recalculées, ancien lien et dépôt du nouveau", nil, num(b.CodeRenewals, b.CodeRenewalsOK))
+			d.check(state(b.CodeRenewalLines == b.CodeRenewalLinesOK), "Liens renouvelés, messages", "feuilles recalculées", nil, num(b.CodeRenewalLines, b.CodeRenewalLinesOK))
+		}
+	}
+
+	if b.CodesChecked && b.CodeGroupKey != "" {
+		d.group("MOA Network")
+		st, said, text := checkOK, "reconnue", "Clé de MOA Network ("+b.CodeGroupName+"), intégrée à l'outil."
+		switch {
+		case !b.CodeGroupKnown:
+			st, said, text = checkKO, "NON RECONNUE", "Clé ni intégrée à l'outil ni ajoutée par l'opérateur : rien ne montre que MOA Network a créé ces codes."
+		case b.CodeGroupAdded:
+			st, said, text = checkNone, "ajoutée", "Clé ajoutée par l'opérateur ("+b.CodeGroupName+"), non intégrée à l'outil : à réserver à un groupe d'essai."
+		}
+		d.check(st, "Groupe qui a créé les codes", "clé du groupe inscrite dans l'archive", []detail{{text: text}, {text: "SHA-256 de la clé : " + b.CodeGroupKey, mono: true}}, [3]string{"", said, ""})
+		if b.AttestationsChecked {
+			var more []detail
+			if b.AttestationsMissing > 0 {
+				more = append(more, detail{text: fmt.Sprintf("%s empreintes déposées ne figurent pas dans les fichiers fournis.", n(b.AttestationsMissing))})
+			} else {
+				more = append(more, detail{text: "Toutes les empreintes déposées sont couvertes."})
+			}
+			for _, f := range b.AttestationSources {
+				more = append(more, detail{text: "Fichier fourni par l'émetteur : " + f.Name}, detail{text: "SHA-256 : " + f.SHA256, mono: true})
+			}
+			d.check(state(b.Attestations == b.AttestationsOK), "Empreintes reçues par l'émetteur", "signature du groupe sur chaque empreinte, pour l'identité inscrite au dépôt du lien", more, num(b.Attestations, b.AttestationsOK))
+		}
+	}
+
+	d.group("Scellement et horodatage")
+	if b.CampaignEvents > 0 {
+		d.check(state(b.CampaignEvents == b.CampaignEventsOK), "Journal de campagne", "feuilles recalculées, événements chaînés", nil, num(b.CampaignEvents, b.CampaignEventsOK))
+	}
+	d.check(state(b.TreesKO == 0), "Arbres de preuve", "racines reconstruites, chaînage de l'un à l'autre", nil, [3]string{n(b.Trees), n(b.TreesOK), n(b.TreesKO)})
+	var untrusted []detail
+	if b.TokensUntrusted > 0 {
+		untrusted = []detail{{text: fmt.Sprintf("%s jetons signés par une autorité que l'outil ne reconnaît pas : %s.", n(b.TokensUntrusted), strings.Join(b.UntrustedSigners, ", "))}}
+	}
+	d.check(state(b.TokensKO == 0), "Jetons d'horodatage", "RFC 3161 : signature, racine couverte, autorité reconnue", untrusted, [3]string{n(b.Tokens), n(b.TokensOK), n(b.TokensKO)})
+	if b.Tokens > 0 {
+		d.check(state(b.TokenOrderOK), "Ordre des horodatages", "ouverture, arbres par séquence, clôture", nil, word(b.TokenOrderOK, "vérifié"))
+	}
+	if b.ClosingChecked {
+		d.check(state(b.ClosingOK), "Ouverture et clôture", "feuilles, empreintes des fichiers livrés", nil, word(b.ClosingOK, "vérifiées"))
+	}
+	switch {
+	case b.Exec.Stellar && b.Stellar == 0:
+		d.check(checkNone, "Ancrage Stellar", "", []detail{{text: "L'archive ne porte aucune transaction : ancrage Stellar non activé pour cette campagne."}}, [3]string{})
+	case b.Exec.Stellar:
+		d.check(state(b.Stellar == b.StellarOK), "Ancrage Stellar", "transactions : existence, succès, mémo = racine", nil, num(b.Stellar, b.StellarOK))
+	default:
+		d.check(checkNone, "Ancrage Stellar", "", []detail{{text: "Transactions non interrogées."}}, [3]string{})
 	}
 	if b.Seal.Present {
-		s := "valide"
-		if !b.Seal.OK {
-			s = "EN ÉCHEC"
-		}
-		d.row(w, []string{"Cachet électronique du rapport : signature, horodatage, fichiers nommés", n(b.Seal.FilesNamed), s, ""}, !b.Seal.OK)
+		d.check(state(b.Seal.OK), "Cachet électronique du rapport", "signature, horodatage, fichiers nommés sous le cachet", nil, [3]string{n(b.Seal.FilesNamed), word(b.Seal.OK, "valide")[1], ""})
 	} else {
-		d.row(w, []string{"Cachet électronique du rapport", "absent", "-", "-"}, false)
+		d.check(checkNone, "Cachet électronique du rapport", "", []detail{{text: "Le rapport ne porte pas de cachet électronique."}}, [3]string{})
 	}
 	pdf.Ln(3)
 
@@ -659,6 +686,152 @@ func (d *doc) head(w []float64, cells []string) {
 		d.pdf.CellFormat(w[i], 5, d.tr(strings.ToUpper(c)), "B", 0, align, false, 0, "")
 	}
 	d.pdf.Ln(5)
+}
+
+// The marks of a check of the results: verified, in failure, not checked
+// (or to be read with care), and a plain statement.
+const (
+	checkOK = iota
+	checkKO
+	checkNone
+	checkInfo
+)
+
+// detail is a line under a check; mono for a fingerprint.
+type detail struct {
+	text string
+	mono bool
+}
+
+// Widths of the results: the mark, the check, then three counts.
+const (
+	checkMark  = 7.0
+	checkLabel = 95.0
+	checkCount = 24.0
+)
+
+func (d *doc) checksHead() {
+	d.font("B", 7, muted)
+	d.pdf.SetDrawColor(line[0], line[1], line[2])
+	d.pdf.CellFormat(checkMark+checkLabel, 5, d.tr("CONTRÔLE"), "B", 0, "L", false, 0, "")
+	for _, c := range []string{"VÉRIFIÉS", "CONFORMES", "EN ÉCHEC"} {
+		d.pdf.CellFormat(checkCount, 5, d.tr(c), "B", 0, "R", false, 0, "")
+	}
+	d.pdf.Ln(5)
+}
+
+// group opens a family of checks; it never stands alone at the foot of a page.
+func (d *doc) group(title string) {
+	if _, ph := d.pdf.GetPageSize(); d.pdf.GetY()+22 > ph-16 {
+		d.pdf.AddPage()
+	}
+	d.pdf.Ln(1.5)
+	d.pdf.SetFillColor(fill[0], fill[1], fill[2])
+	d.font("B", 8, navy)
+	d.pdf.CellFormat(checkMark+checkLabel+3*checkCount, 5.5, d.tr("  "+title), "", 1, "L", true, 0, "")
+}
+
+// check writes one check of the results: its mark, a short name in bold, how
+// it is done in small under it, the three counts on the right, then the
+// details on the whole width. A check in failure stands on a red ground. It
+// never splits across pages.
+func (d *doc) check(state int, title, method string, details []detail, counts [3]string) {
+	const pad, titleH, methodH, detailH = 1.3, 4.8, 3.6, 3.9
+	full := checkLabel + 3*checkCount
+	d.font("", 7, muted)
+	var methodLines []string
+	if method != "" {
+		methodLines = d.wrap(method, checkLabel-2)
+	}
+	type dl struct {
+		text string
+		mono bool
+	}
+	var lines []dl
+	for _, x := range details {
+		if x.mono {
+			lines = append(lines, dl{x.text, true})
+			continue
+		}
+		d.font("", 7.5, ink)
+		for _, l := range d.wrap(x.text, full-2) {
+			lines = append(lines, dl{l, false})
+		}
+	}
+	h := 2*pad + titleH + methodH*float64(len(methodLines)) + detailH*float64(len(lines))
+	if _, ph := d.pdf.GetPageSize(); d.pdf.GetY()+h > ph-16 {
+		d.pdf.AddPage()
+	}
+	x, y := d.pdf.GetX(), d.pdf.GetY()
+	bad := state == checkKO
+	if bad {
+		d.pdf.SetFillColor(koFill[0], koFill[1], koFill[2])
+		d.pdf.Rect(x, y, checkMark+full, h, "F")
+	}
+	// The mark.
+	if state != checkInfo {
+		c := okInk
+		switch state {
+		case checkKO:
+			c = koInk
+		case checkNone:
+			c = muted
+		}
+		cx, cy := x+3.2, y+pad+titleH/2
+		d.pdf.SetFillColor(c[0], c[1], c[2])
+		d.pdf.Circle(cx, cy, 1.9, "F")
+		d.pdf.SetDrawColor(255, 255, 255)
+		d.pdf.SetLineWidth(0.42)
+		switch state {
+		case checkOK:
+			d.pdf.Line(cx-0.95, cy+0.05, cx-0.3, cy+0.75)
+			d.pdf.Line(cx-0.3, cy+0.75, cx+1.0, cy-0.75)
+		case checkKO:
+			d.pdf.Line(cx-0.75, cy-0.75, cx+0.75, cy+0.75)
+			d.pdf.Line(cx-0.75, cy+0.75, cx+0.75, cy-0.75)
+		default:
+			d.pdf.Line(cx-0.8, cy, cx+0.8, cy)
+		}
+		d.pdf.SetLineWidth(0.2)
+	}
+	ink1 := ink
+	if bad {
+		ink1 = koInk
+	}
+	// The name and the counts.
+	d.font("B", 8.5, ink1)
+	d.pdf.SetXY(x+checkMark, y+pad)
+	d.pdf.CellFormat(checkLabel, titleH, d.tr(title), "", 0, "L", false, 0, "")
+	for i, c := range counts {
+		style := ""
+		if i > 0 && c != "" && bad {
+			style = "B"
+		}
+		d.font(style, 8.5, ink1)
+		d.pdf.SetXY(x+checkMark+checkLabel+checkCount*float64(i), y+pad)
+		d.pdf.CellFormat(checkCount, titleH, d.tr(c), "", 0, "R", false, 0, "")
+	}
+	cy := y + pad + titleH
+	d.font("", 7, muted)
+	for _, l := range methodLines {
+		d.pdf.SetXY(x+checkMark, cy)
+		d.pdf.CellFormat(checkLabel, methodH, d.tr(l), "", 0, "L", false, 0, "")
+		cy += methodH
+	}
+	for _, l := range lines {
+		d.pdf.SetXY(x+checkMark, cy)
+		if l.mono {
+			d.pdf.SetFont("Courier", "", 7)
+			d.pdf.SetTextColor(ink1[0], ink1[1], ink1[2])
+		} else {
+			d.font("", 7.5, ink1)
+		}
+		d.pdf.CellFormat(full, detailH, d.tr(l.text), "", 0, "L", false, 0, "")
+		cy += detailH
+	}
+	d.pdf.SetDrawColor(line[0], line[1], line[2])
+	d.pdf.Line(x, y+h, x+checkMark+full, y+h)
+	d.pdf.SetXY(x, y+h)
 }
 
 // row writes one line of a table. The first cell is wrapped on as many

@@ -117,7 +117,7 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		if c.Generated > 0 {
 			switch {
 			case !c.AttestationsChecked:
-				out = append(out, fmt.Sprintf("  · attestations du réseau : non contrôlées (%d empreintes de vérification déposées, fichier des attestations non fourni)", c.Fingerprints))
+				out = append(out, fmt.Sprintf("  · attestations du réseau : contrôle facultatif non demandé (%d empreintes de vérification déposées ; --attestations pour contrôler celles reçues par l'émetteur)", c.Fingerprints))
 			case c.AttestationsMissing > 0:
 				out = append(out, fmt.Sprintf("  · attestations du réseau : %d empreintes présentées, %d attestées par le groupe pour l'identité de leur dépôt ; %d empreintes déposées absentes des fichiers fournis",
 					c.Attestations, c.AttestationsOK, c.AttestationsMissing))
@@ -156,7 +156,9 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		}
 		out = append(out, fmt.Sprintf("résultat %d lignes · %s", rep.ResultRows, state))
 	}
-	if withStellar {
+	if withStellar && rep.Stellar == 0 {
+		out = append(out, "stellar  aucune transaction dans cette archive : ancrage Stellar non activé pour cette campagne")
+	} else if withStellar {
 		out = append(out, fmt.Sprintf("stellar  %d transactions · %d confirmées avec le bon mémo", rep.Stellar, rep.StellarOK))
 	}
 	if rep.Seal != nil && rep.Seal.Signed {
@@ -199,9 +201,18 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 		doc.CodeReadings, doc.CodeReadingsOK, doc.CodeLinksRead, doc.CodeJournalKey = c.Readings, c.ReadingsOK, c.LinksRead, c.JournalKey
 		doc.CodeRecipients, doc.CodeRecipientsRead, doc.CodeRefused, doc.CodeRevoked, doc.CodeRecipientsRenewed = c.Recipients, c.RecipientsRead, c.Refused, c.Revoked, c.RecipientsRenewed
 		doc.CodeRenewals, doc.CodeRenewalsOK, doc.CodeRenewalLines, doc.CodeRenewalLinesOK = c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK
+		doc.SMSRequested, doc.SMSSent, doc.SMSConfirmed = c.ByEvent["sms_requested"], c.ByEvent["sms_sent"], c.ByEvent["sms_confirmed"]
+		doc.SMSRefused, doc.SMSFailed = c.ByEvent["sms_refused"]+c.ByEvent["sms_exhausted"], c.ByEvent["sms_failed"]
 		doc.CodeGenerated, doc.CodeFingerprints, doc.CodeGroupKey = c.Generated, c.Fingerprints, c.GroupKey
 		doc.CodeGroupKnown, doc.CodeGroupAdded, doc.CodeGroupName = c.GroupKnown, c.GroupAdded, c.GroupName
 		doc.AttestationsChecked, doc.Attestations, doc.AttestationsOK, doc.AttestationsMissing = c.AttestationsChecked, c.Attestations, c.AttestationsOK, c.AttestationsMissing
+		for i, name := range c.AttestationNames {
+			row := pdfv.FileRow{Name: name}
+			if i < len(c.AttestationHashes) {
+				row.SHA256 = c.AttestationHashes[i]
+			}
+			doc.AttestationSources = append(doc.AttestationSources, row)
+		}
 	}
 	doc.CampaignEvents, doc.CampaignEventsOK = rep.JournalEvents, rep.JournalEventsOK
 	if rep.Seal != nil && rep.Seal.Signed {

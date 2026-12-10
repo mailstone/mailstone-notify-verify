@@ -274,6 +274,14 @@ function compareFingerprint() {
 
 // ----------------------------------------------------------- verification
 
+// The verification run again with the fingerprints of the issuer: the page
+// comes back to their block, where the result shows, not to its top.
+async function verifyFingerprints() {
+    await runVerify();
+    const box = $('attest-more');
+    if (!box.hidden) requestAnimationFrame(() => box.scrollIntoView({ block: 'center' }));
+}
+
 async function runVerify() {
     const o = state.opened;
     if (!o || state.busy) return;
@@ -317,6 +325,14 @@ function checkItem(ok, title, text, adv, extra) {
     return `<li class="${ok === true ? 'ok' : ok === false ? 'ko' : 'neutral'}"><span class="mark">${ok === true ? '✓' : ok === false ? '✗' : '–'}</span><div><div class="check-title">${esc(title)}</div><div class="check-text">${esc(text)}</div>${adv ? `<div class="check-adv advanced-only">${adv}</div>` : ''}${extra || ''}</div></li>`;
 }
 
+// What the reading journal says of the confirmation by SMS, when the campaign asked for one.
+function smsText(c) {
+    const e = c.ByEvent || {};
+    const asked = e.sms_requested || 0, sent = e.sms_sent || 0, confirmed = e.sms_confirmed || 0, refused = (e.sms_refused || 0) + (e.sms_exhausted || 0), failed = e.sms_failed || 0;
+    if (asked + sent + confirmed + refused + failed === 0) return '';
+    return ' ' + t('check.codes.sms', { asked: fmtNum(asked), sent: fmtNum(sent), confirmed: fmtNum(confirmed), refused: fmtNum(refused), failed: fmtNum(failed) });
+}
+
 function renderResult() {
     const r = state.outcome;
     if (!r) return;
@@ -333,19 +349,13 @@ function renderResult() {
     if (rep.OriginalSHA256) items.push(checkItem(null, t('check.original.title'), t('check.original.text'), '', `<div class="mono">${esc(rep.OriginalSHA256)}</div>`));
     const linesText = (rep.LinesKO === 0 ? t('check.lines.ok', { n: fmtNum(rep.Lines) }) : t('check.lines.ko', { ko: fmtNum(rep.LinesKO), n: fmtNum(rep.Lines) })) + (rep.Corrections ? ' ' + t('check.lines.corrections', { n: fmtNum(rep.Corrections) }) : '');
     items.push(checkItem(rep.LinesKO === 0, t('check.lines.title'), linesText));
-    if (rep.Codes) items.push(checkItem(rep.Codes.OK, t('check.codes.title'), rep.Codes.OK ? t('check.codes.ok', { deposits: fmtNum(rep.Codes.Deposits), readings: fmtNum(rep.Codes.Readings), read: fmtNum(rep.Codes.LinksRead) }) + (rep.Codes.Renewals ? ' ' + t('check.codes.renewals', { n: fmtNum(rep.Codes.Renewals) }) : '') + (rep.Codes.Events ? ' ' + t('check.codes.events', { n: fmtNum(rep.Codes.Events) }) : '') : t('check.codes.ko')));
+    if (rep.Codes) items.push(checkItem(rep.Codes.OK, t('check.codes.title'), rep.Codes.OK ? t('check.codes.ok', { deposits: fmtNum(rep.Codes.Deposits), readings: fmtNum(rep.Codes.Readings), read: fmtNum(rep.Codes.LinksRead) }) + (rep.Codes.Renewals ? ' ' + t('check.codes.renewals', { n: fmtNum(rep.Codes.Renewals) }) : '') + (rep.Codes.Events ? ' ' + t('check.codes.events', { n: fmtNum(rep.Codes.Events) }) : '') + smsText(rep.Codes) : t('check.codes.ko')));
     if (rep.Codes && rep.Codes.Generated > 0) {
       const c = rep.Codes;
       const key = c.GroupKey ? `<div class="mono">${esc(c.GroupKey)}</div>` : '';
       if (c.GroupKey) {
         const text = !c.GroupKnown ? t('check.group.unknown') : c.GroupAdded ? t('check.group.added', { name: c.GroupName || '—' }) : t('check.group.builtin', { name: c.GroupName });
         items.push(checkItem(!c.GroupKnown ? false : c.GroupAdded ? null : true, t('check.group.title'), text + ' ' + t('check.attest.key'), '', key));
-      }
-      if (!c.AttestationsChecked) items.push(checkItem(null, t('check.attest.title'), t('check.attest.none', { n: fmtNum(c.Fingerprints) })));
-      else {
-        const ok = c.Attestations === c.AttestationsOK && c.OK;
-        const text = ok ? t('check.attest.ok', { n: fmtNum(c.AttestationsOK) }) + ' ' + (c.AttestationsMissing ? t('check.attest.missing', { n: fmtNum(c.AttestationsMissing) }) : t('check.attest.all')) : t('check.attest.ko');
-        items.push(checkItem(ok, t('check.attest.title'), text));
       }
     }
     if (rep.ResultChecked) items.push(checkItem(rep.ResultOK, t('check.result.title'), rep.ResultOK ? t('check.result.ok', { n: fmtNum(rep.ResultRows) }) : t('check.result.ko')));
@@ -361,9 +371,28 @@ function renderResult() {
     } else {
         items.push(checkItem(null, t('check.seal.title'), t('check.seal.none')));
     }
-    if (r.stellar) items.push(checkItem(rep.StellarOK === rep.Stellar, t('check.stellar.title'), rep.StellarOK === rep.Stellar ? t('check.stellar.ok', { n: fmtNum(rep.Stellar) }) : t('check.stellar.ko', { ok: fmtNum(rep.StellarOK), n: fmtNum(rep.Stellar) }), esc(r.horizon || '')));
+    if (r.stellar && !rep.Stellar) items.push(checkItem(null, t('check.stellar.title'), t('check.stellar.none'), esc(r.horizon || '')));
+    else if (r.stellar) items.push(checkItem(rep.StellarOK === rep.Stellar, t('check.stellar.title'), rep.StellarOK === rep.Stellar ? t('check.stellar.ok', { n: fmtNum(rep.Stellar) }) : t('check.stellar.ko', { ok: fmtNum(rep.StellarOK), n: fmtNum(rep.Stellar) }), esc(r.horizon || '')));
     else items.push(checkItem(null, t('check.stellar.title'), t('check.stellar.off')));
     $('checks').innerHTML = items.join('');
+    // The fingerprints of the issuer are not in the archive: their control is apart, below the list, with its own drop zone.
+    const generated = !!(rep.Codes && rep.Codes.Generated > 0);
+    $('attest-more').hidden = !generated;
+    if (generated) {
+        const c = rep.Codes;
+        let line = '';
+        if (c.AttestationsChecked) {
+            const ok = c.Attestations === c.AttestationsOK && c.OK;
+            const text = ok ? t('check.attest.ok', { n: fmtNum(c.AttestationsOK) }) + ' ' + (c.AttestationsMissing ? t('check.attest.missing', { n: fmtNum(c.AttestationsMissing) }) : t('check.attest.all')) : t('check.attest.ko');
+            line = checkItem(ok, t('check.attest.title'), t('check.attest.file', { name: (c.AttestationNames || []).join(', ') }) + ' ' + text);
+        }
+        $('attest-title').textContent = t('attest.title');
+        $('attest-result').innerHTML = line;
+        $('attest-result').hidden = !line;
+        $('attest-drop-title').textContent = t(c.AttestationsChecked ? 'attest.drop.again' : 'attest.drop.title');
+        $('attest-text').textContent = t('attest.more.text', { n: fmtNum(c.Fingerprints) });
+        $('attest-pick').textContent = t('attest.more.pick');
+    }
     const probs = rep.Problems || [];
     $('problems').hidden = !probs.length;
     $('problems-explained').hidden = !rep.TokensUntrusted;
@@ -979,6 +1008,7 @@ async function init() {
     $('open-proof').onclick = pickArchive;
     $('fingerprint-input').oninput = compareFingerprint;
     $('verify-btn').onclick = runVerify;
+    $('attest-pick').onclick = async () => { try { if (await Go().ChooseAttestations(t('dialog.attest'), t('filter.attest'))) await verifyFingerprints(); } catch (e) { fail(e); } };
     $('stellar-toggle').onchange = async () => { state.settings.stellar = $('stellar-toggle').checked; await saveSettings(); };
     $('save-pv').onclick = savePV;
     $('goto-lines').onclick = () => showView('lines');
@@ -1010,13 +1040,19 @@ async function init() {
                 for (const p of paths) { try { await hashInto(p); } catch (e) { fail(e, t('checksum.title')); } }
                 return;
             }
+            // The fingerprints of the issuer (their CSV, or the file of attestations) dropped on an open proof archive are checked with it.
+            if (/\.(json|csv)$/i.test(paths[0]) && state.opened && state.opened.kind === 'preuve') {
+                try { if (await Go().UseAttestations(paths[0])) await verifyFingerprints(); } catch (e) { fail(e); }
+                return;
+            }
             openPath(paths[0]);
         });
         window.runtime.EventsOn('log', (m) => { logLines.push(m); const el = $('verify-log'); el.textContent = logLines.slice(-400).join('\n'); el.scrollTop = el.scrollHeight; if (document.body.classList.contains('advanced')) el.hidden = false; });
     }
     const dz = $('dropzone');
-    ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
-    ['dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || !e.relatedTarget) dz.classList.remove('over'); }));
+    const az = $('attest-drop');
+    ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); az.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || !e.relatedTarget) { dz.classList.remove('over'); az.classList.remove('over'); } }));
 
     document.body.classList.remove('booting');
     if (state.info && state.info.startupPath) openPath(state.info.startupPath);

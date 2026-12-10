@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,7 @@ func TestAttestationsOfTheNetwork(t *testing.T) {
 	if !res.OK() || c.Generated != 3 || c.Fingerprints != 2 || c.AttestationsChecked || len(c.GroupKey) != 64 {
 		t.Fatalf("without the file: %+v %v", c, res.Report.Problems)
 	}
-	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "attestations du réseau : non contrôlées (2 empreintes de vérification déposées") ||
+	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "attestations du réseau : contrôle facultatif non demandé (2 empreintes de vérification déposées") ||
 		!strings.Contains(s, "groupe : clé ajoutée par l'opérateur (groupe d'essai), non intégrée à l'outil (SHA-256 de la clé : "+c.GroupKey+")") {
 		t.Fatalf("summary without the file:\n%s", s)
 	}
@@ -104,6 +105,42 @@ func TestAttestationsOfTheNetwork(t *testing.T) {
 	}
 	if res = verifySynthetic(t, b.Dir); !res.OK() || res.Report.Codes.Attestations != 2 || res.Report.Codes.AttestationFiles != 2 {
 		t.Fatalf("the same file twice: %+v %v", res.Report.Codes, res.Report.Problems)
+	}
+}
+
+// The readable file of fingerprints the issuer loads into their system
+// carries the link and the signature of the group: the verifier checks it as
+// it checks the file of attestations, and refuses a fingerprint that is not
+// the one the group signed.
+func TestFingerprintsCSVOfTheIssuer(t *testing.T) {
+	b := buildSynthetic(t, testbundle.Options{Lines: 3, Codes: true, Generated: true})
+	var d attestationsDoc
+	if err := json.Unmarshal(b.Attestations, &d); err != nil {
+		t.Fatal(err)
+	}
+	write := func(change func(i int, fp string) string) {
+		rows := "\xef\xbb\xbfligne;reference;destinataire;empreinte;etat;link_id;attestation\r\n"
+		for i, l := range d.Lines {
+			rows += fmt.Sprintf("%v;REF-%d;\"x@example.test\";%s;valide;%s;%s\r\n", l["line"], i, change(i, l["fingerprint"].(string)), l["link_id"], l["attestation"])
+		}
+		if err := os.WriteFile(filepath.Join(b.Dir, "empreintes-campagne.csv"), []byte(rows), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(func(_ int, fp string) string { return fp })
+	res := verifySynthetic(t, b.Dir)
+	if c := res.Report.Codes; !res.OK() || !c.AttestationsChecked || c.Attestations != 2 || c.AttestationsOK != 2 || c.AttestationsMissing != 0 {
+		t.Fatalf("with the file of fingerprints: %+v %v", c, res.Report.Problems)
+	}
+	write(func(i int, fp string) string {
+		if i == 0 {
+			return fp + "x"
+		}
+		return fp
+	})
+	res = verifySynthetic(t, b.Dir)
+	if res.OK() || res.Report.Codes.AttestationsOK != 1 || !strings.Contains(strings.Join(res.Report.Problems, "\n"), "the signature of the group is not valid") {
+		t.Fatalf("a fingerprint the group did not sign: %+v %v", res.Report.Codes, res.Report.Problems)
 	}
 }
 

@@ -18,6 +18,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   échéance ; chaque ligne émise a son dépôt. Le résumé, l'application et le procès-verbal comptent les dépôts,
   les événements par nature et les liens lus, et donnent l'empreinte de la clé du journal. Un dossier sans
   codes se vérifie comme avant.
+- **Empreintes reçues par l'émetteur** (codes créés par le réseau) : contrôle facultatif, à part de la liste des
+  contrôles de l'archive. L'application ne cherche plus de fichier à côté de l'archive : l'émetteur dépose dans
+  la fenêtre, ou choisit, le fichier d'empreintes (CSV) récupéré dans son espace client, ou le fichier des
+  attestations (JSON). Le CSV porte désormais, en fin de ligne, le lien et la signature du groupe (`link_id`,
+  `attestation`) : il se vérifie tel quel. Le résultat nomme le fichier contrôlé ; le procès-verbal donne son
+  nom et son empreinte SHA-256. En ligne de commande, `--attestations` accepte les deux formes, et la recherche
+  à côté de l'archive demeure.
+- **Confirmation par SMS** : le résultat et le procès-verbal comptent les codes de confirmation demandés, remis
+  à l'opérateur, saisis et reconnus, refusés, et les envois échoués, d'après le journal des lectures.
+
 - **Liens renouvelés** : l'ordre de chaque renouvellement (`mailstone-notify/secret-renewal/v1`, ligne `renewal` de
   `codes.csv`) est recalculé et retrouvé dans son arbre ; il doit désigner un lien déposé pour le message qu'il
   nomme, puis la feuille de dépôt du nouveau lien, et les renouvellements d'une même ligne doivent se suivre. Le
@@ -61,6 +71,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   sans code ni document confidentiel a désormais son journal elle aussi : ses événements sont dans des arbres
   d'étape `journal`, vérifiés de la même façon, et le résumé comme le procès-verbal en donnent le compte. Une archive
   qui porte un tel journal ne se vérifie qu'à partir de cette version.
+
+### Modifié
+
+- **Procès-verbal, tableau des résultats** : les contrôles sont rangés par famille (messages et destinataires,
+  codes confidentiels, MOA Network, scellement et horodatage), chacun avec une marque (vérifié, en échec, non
+  contrôlé), un nom court, sa méthode en petit et ses détails sur toute la largeur. Les chiffres sont inchangés.
+- **Clé de groupe non reconnue** : l'écart est porté par la seule ligne « Groupe qui a créé les codes » ; la
+  ligne des codes confidentiels reste conforme quand dépôts, lectures et journal se vérifient.
+- **Archive sans ancrage Stellar** : le résultat dit qu'aucune transaction n'est portée par l'archive, au lieu
+  de « 0 transactions confirmées ».
 
 ### Sécurité
 

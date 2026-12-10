@@ -361,3 +361,10 @@ body.print-preview #print-area { display: block; padding: 24px; background: #fff
 .about summary { cursor: pointer; font-weight: 500; color: var(--accent); }
 .about pre { white-space: pre-wrap; font-size: 12px; margin-top: 8px; max-height: 260px; overflow: auto; background: var(--surface-elevated); padding: 10px; border-radius: var(--radius-sm); }
 .about a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+.attest-box { margin-top: 18px; }
+.attest-box h3 { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 8px; }
+.attest-box .checks { margin-top: 0; margin-bottom: 8px; }
+.attest-drop { border: 2px dashed var(--border-hover); border-radius: var(--radius-lg); padding: 18px 20px; text-align: center; background: var(--surface-elevated); transition: border-color .15s, background .15s; }
+.attest-drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.attest-drop-title { font-weight: 600; color: var(--text); }
+.attest-drop-hint { margin: 4px auto 12px; max-width: 620px; font-size: 13px; color: var(--text-tertiary); }

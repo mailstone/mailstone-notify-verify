@@ -1,7 +1,10 @@
 package bundle
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -29,6 +33,66 @@ const AttestationsFormat = "mailstone-notify/fingerprint-attestations/v1"
 type AttestationsSource struct {
 	Name string
 	Open func() (io.ReadCloser, error)
+	// CSV: the file is the readable file of fingerprints the issuer loads
+	// into their system, whose last two columns are the link and the
+	// signature of the group. It names no identity: the one of the deposit
+	// leaf of the link is the one the signature is checked for.
+	CSV bool
+}
+
+// FingerprintsCSVColumns end the heading of the readable file of
+// fingerprints, whatever the language of its other columns.
+const FingerprintsCSVColumns = ";link_id;attestation"
+
+// IsFingerprintsCSV tells whether the first bytes of a file are those of the
+// readable file of fingerprints, attestations included.
+func IsFingerprintsCSV(head []byte) bool {
+	head = bytes.TrimPrefix(head, []byte("\xef\xbb\xbf"))
+	line, _, _ := bytes.Cut(head, []byte("\n"))
+	return bytes.HasSuffix(bytes.TrimRight(line, "\r"), []byte(FingerprintsCSVColumns))
+}
+
+// IsFingerprintsPath tells whether the file at path is one the verifier
+// checks the fingerprints of the issuer with: the file of attestations, or
+// the readable file of fingerprints.
+func IsFingerprintsPath(path string) bool {
+	open := func() (io.ReadCloser, error) { return os.Open(path) }
+	return isAttestationsFile(open) || isFingerprintsCSV(open)
+}
+
+func isFingerprintsCSV(open func() (io.ReadCloser, error)) bool {
+	f, err := open()
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	return IsFingerprintsCSV(head[:n])
+}
+
+// readFingerprintsCSV reads the readable file of fingerprints: line,
+// reference, recipient, fingerprint, state, link, attestation.
+func readFingerprintsCSV(r io.Reader, line func(AttestationLine)) error {
+	cr := csv.NewReader(bufio.NewReader(r))
+	cr.Comma, cr.FieldsPerRecord, cr.LazyQuotes = ';', -1, true
+	if _, err := cr.Read(); err != nil {
+		return err
+	}
+	for row := 2; ; row++ {
+		rec, err := cr.Read()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if len(rec) != 7 {
+			return fmt.Errorf("row %d has %d columns, 7 are expected", row, len(rec))
+		}
+		n, _ := strconv.Atoi(rec[0])
+		line(AttestationLine{Line: n, Fingerprint: rec[3], LinkID: rec[5], Attestation: rec[6]})
+	}
 }
 
 // AttestationLine is one line of a file of attestations.
@@ -62,10 +126,15 @@ func (b *Bundle) FindAttestations(paths []string, dir string) ([]AttestationsSou
 	var out []AttestationsSource
 	if len(paths) > 0 {
 		for _, p := range paths {
-			if !isAttestationsFile(func() (io.ReadCloser, error) { return os.Open(p) }) {
-				return nil, fmt.Errorf("%s is not a file of attestations (%s)", p, AttestationsFormat)
+			open := func() (io.ReadCloser, error) { return os.Open(p) }
+			switch {
+			case isAttestationsFile(open):
+				out = append(out, AttestationsSource{Name: filepath.Base(p), Open: open})
+			case isFingerprintsCSV(open):
+				out = append(out, AttestationsSource{Name: filepath.Base(p), Open: open, CSV: true})
+			default:
+				return nil, fmt.Errorf("%s is neither a file of attestations (%s) nor the readable file of fingerprints of the issuer", p, AttestationsFormat)
 			}
-			out = append(out, AttestationsSource{Name: filepath.Base(p), Open: func() (io.ReadCloser, error) { return os.Open(p) }})
 		}
 		return out, nil
 	}
@@ -76,12 +145,15 @@ func (b *Bundle) FindAttestations(paths []string, dir string) ([]AttestationsSou
 		}
 		for _, e := range entries {
 			name := e.Name()
-			if e.IsDir() || !strings.HasSuffix(strings.ToLower(name), ".json") {
+			if e.IsDir() {
 				continue
 			}
 			open := func() (io.ReadCloser, error) { return fsys.Open(name) }
-			if isAttestationsFile(open) {
+			switch lower := strings.ToLower(name); {
+			case strings.HasSuffix(lower, ".json") && isAttestationsFile(open):
 				out = append(out, AttestationsSource{Name: name, Open: open})
+			case strings.HasSuffix(lower, ".csv") && isFingerprintsCSV(open):
+				out = append(out, AttestationsSource{Name: name, Open: open, CSV: true})
 			}
 		}
 	}
@@ -202,6 +274,7 @@ func (b *Bundle) checkAttestations(rep *Report, cr *CodesReport, groupKey string
 	if g, ok := moav.Known(groupKey); ok {
 		cr.GroupKnown, cr.GroupAdded, cr.GroupName = true, g.Added, g.Name
 	} else {
+		cr.GroupProblems++
 		problem("%s: moa_group_key: the key of this group (SHA-256 %s) is not one of MOA Network that this verifier knows; nothing shows that the network produced these codes (the key of a test group is given with --moa-group-keys)", CodesKeysFile, cr.GroupKey)
 	}
 	if len(b.Attestations) == 0 {
@@ -249,24 +322,22 @@ func (b *Bundle) checkAttestations(rep *Report, cr *CodesReport, groupKey string
 
 	for _, src := range b.Attestations {
 		cr.AttestationFiles++
-		f, err := src.Open()
+		cr.AttestationNames = append(cr.AttestationNames, src.Name)
+		raw, err := src.Open()
 		if err != nil {
+			cr.AttestationHashes = append(cr.AttestationHashes, "")
 			locked("%s: %v", src.Name, err)
 			continue
 		}
-		err = readAttestations(f, func(h attestationsHead) error {
-			switch {
-			case h.Format != AttestationsFormat:
-				return fmt.Errorf("format %q is not one this verifier knows", h.Format)
-			case h.CampaignID != campaign && campaign != "":
-				return fmt.Errorf("it belongs to another campaign (%s)", h.CampaignID)
-			case h.GroupKey != groupKey:
-				return fmt.Errorf("its key of the group is not the one of %s", CodesKeysFile)
-			}
-			return nil
-		}, func(l AttestationLine) {
+		// The file is hashed as it is read: the report names what was checked.
+		sum := sha256.New()
+		f := io.TeeReader(raw, sum)
+		line := func(l AttestationLine) {
 			cr.Attestations++
 			g := links[l.LinkID]
+			if src.CSV && g != nil {
+				l.Identity = g.identity
+			}
 			switch {
 			case g == nil:
 				locked("%s: line %d (%s): not a link of this campaign whose code the network produced", src.Name, l.Line, l.LinkID)
@@ -283,8 +354,25 @@ func (b *Bundle) checkAttestations(rep *Report, cr *CodesReport, groupKey string
 				g.attested = l.Fingerprint
 				jobs <- job{src.Name, l}
 			}
-		})
-		f.Close()
+		}
+		if src.CSV {
+			err = readFingerprintsCSV(f, line)
+		} else {
+			err = readAttestations(f, func(h attestationsHead) error {
+				switch {
+				case h.Format != AttestationsFormat:
+					return fmt.Errorf("format %q is not one this verifier knows", h.Format)
+				case h.CampaignID != campaign && campaign != "":
+					return fmt.Errorf("it belongs to another campaign (%s)", h.CampaignID)
+				case h.GroupKey != groupKey:
+					return fmt.Errorf("its key of the group is not the one of %s", CodesKeysFile)
+				}
+				return nil
+			}, line)
+		}
+		_, _ = io.Copy(io.Discard, f)
+		raw.Close()
+		cr.AttestationHashes = append(cr.AttestationHashes, hex.EncodeToString(sum.Sum(nil)))
 		if err != nil {
 			locked("%s: %v", src.Name, err)
 		}

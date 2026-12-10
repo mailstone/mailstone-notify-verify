@@ -96,14 +96,22 @@ type CodesReport struct {
 	// GroupKnown: the key is one the verifier trusts; GroupAdded: it was given
 	// by the operator, not built in; GroupName names the group.
 	GroupKnown, GroupAdded bool
-	GroupName              string
+	// GroupProblems counts the anomalies on the key of the group: they are
+	// shown on the line of the group, and leave OK to the deposits, the
+	// readings and the journal.
+	GroupProblems int
+	GroupName     string
 	// AttestationsChecked: files of attestations were given (AttestationFiles
 	// of them). Attestations counts their lines, AttestationsOK those whose
 	// signature of the group holds for the identity of the deposit, and
 	// AttestationsMissing the fingerprints deposited that no file names.
 	AttestationsChecked                                                 bool
 	AttestationFiles, Attestations, AttestationsOK, AttestationsMissing int
-	OK                                                                  bool
+	// AttestationNames are the names of the files checked.
+	AttestationNames []string
+	// AttestationHashes are their SHA-256, in the same order ("" for a file that could not be opened).
+	AttestationHashes []string
+	OK                bool
 }
 
 // JournalEventHash recomputes the fingerprint of an event of the reading
@@ -133,7 +141,7 @@ func (b *Bundle) checkCodes(rep *Report, messageHash, renewalHash map[string]str
 	cr := &CodesReport{ByEvent: map[string]int{}, ByContent: map[string]int{}}
 	rep.Codes = cr
 	before := len(rep.Problems)
-	defer func() { cr.OK = len(rep.Problems) == before }()
+	defer func() { cr.OK = len(rep.Problems)-cr.GroupProblems == before }()
 	shown := 0
 	problem := func(format string, a ...any) {
 		// Every anomaly fails the verification; the first ones are listed.
