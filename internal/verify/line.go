@@ -32,10 +32,13 @@ type LineOptions struct {
 
 // LineResult is the outcome of the verification of one line.
 type LineResult struct {
-	MsID     string
-	Row      bundle.Row
-	Leaves   []pdfv.Leaf
-	Message  pdfv.MessageDoc
+	MsID    string
+	Row     bundle.Row
+	Leaves  []pdfv.Leaf
+	Message pdfv.MessageDoc
+	// Link is the account of the confidential link of the line, nil when
+	// the campaign carries no code.
+	Link     *pdfv.LinkDoc
 	OK       bool
 	Verdict  string
 	Doc      pdfv.LineDoc // the proof document of the line, ready to write
@@ -53,9 +56,10 @@ func (r *LineResult) say(format string, a ...any) {
 }
 
 // VerifyLine verifies one line of the proof archive: its message when the
-// messages are at hand, each of its leaves (emission, delivery, correction),
-// the tree of each leaf, the token of each tree and, on request, the Stellar
-// transaction.
+// messages are at hand, each of its leaves (emission, delivery, correction,
+// then for a confidential link its deposit, every event of the reading
+// journal about it and its renewals), the tree of each leaf, the token of
+// each tree and, on request, the Stellar transaction.
 func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOptions) (*LineResult, error) {
 	if w.Kind != Proof {
 		return nil, ErrNotProof
@@ -81,14 +85,18 @@ func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOption
 	if res.Row == nil {
 		return nil, fmt.Errorf("line %s: %w", msID, ErrLineNotFound)
 	}
+	// The trees also hold the leaves that preuve.csv does not carry.
+	if err := b.PlaceExtras(); err != nil {
+		return nil, err
+	}
 	target := res.Row
 	used := map[string]bool{"preuve.csv": true, "trees.csv": true, "opening.json": true, "closing.json": true}
-	res.Message = w.lineMessage(res, target, opts)
+	res.Message = w.lineMessage(res, "Message", target, opts.WriteEML, opts.EMLOut)
 	res.OK = res.OK && (res.Message.OK || !res.Message.Provided || !res.Message.Composed)
 	facts := map[string]string(target)
-	w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille d'émission", leafv.Emission, leafv.EmissionFields, facts, target["emission_leaf"], target["emission_tree"], target["emission_index"])
+	w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille d'émission", "emission", leafv.Emission, leafv.EmissionFields, facts, target["emission_leaf"], target["emission_tree"], target["emission_index"])
 	if target["delivery_leaf"] != "" {
-		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille de remise", leafv.Delivery, leafv.DeliveryFields, facts, target["delivery_leaf"], target["delivery_tree"], target["delivery_index"])
+		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille de remise", "delivery", leafv.Delivery, leafv.DeliveryFields, facts, target["delivery_leaf"], target["delivery_tree"], target["delivery_index"])
 	}
 	if target["correction_leaf"] != "" {
 		m := map[string]string{}
@@ -97,11 +105,17 @@ func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOption
 		}
 		m["delivery_status"], m["smtp_code"], m["smtp_response"], m["delivered_at"], m["try_count"], m["provider_event_id"] =
 			target["correction_status"], target["correction_smtp_code"], target["correction_smtp_response"], target["correction_delivered_at"], target["correction_try_count"], target["correction_event_id"]
-		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille corrective", leafv.Delivery, leafv.DeliveryFields, m, target["correction_leaf"], target["correction_tree"], target["correction_index"])
+		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille corrective", "correction", leafv.Delivery, leafv.DeliveryFields, m, target["correction_leaf"], target["correction_tree"], target["correction_index"])
+	}
+	if err := w.lineCodes(ctx, res, used, horizon, opts.Options); err != nil {
+		return nil, err
 	}
 	res.Verdict = "Ligne conforme : feuilles recalculées, racines reconstruites, jetons valides"
 	if res.Message.Provided && res.Message.Composed {
 		res.Verdict = "Ligne conforme : message reconstitué et identique à son empreinte, feuilles recalculées, racines reconstruites, jetons valides"
+	}
+	if res.Link != nil {
+		res.Verdict += ", dépôt et lecture du lien confidentiel vérifiés"
 	}
 	if !res.OK {
 		res.Verdict = "Ligne NON CONFORME"
@@ -114,7 +128,7 @@ func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOption
 	}
 	res.Finished = time.Now()
 	res.Doc = pdfv.LineDoc{MsID: msID, Campaign: target["campaign_id"], Exec: execution(w, res.Started, res.Finished, opts.Options, horizon),
-		Message: res.Message, Leaves: res.Leaves, Verdict: res.Verdict, OK: res.OK}
+		Message: res.Message, Link: res.Link, Leaves: res.Leaves, Verdict: res.Verdict, OK: res.OK}
 	for _, f := range files {
 		if used[f.Name] {
 			res.Doc.Files = append(res.Doc.Files, pdfv.FileRow{Name: f.Name, Size: f.Size, SHA256: f.SHA256})
@@ -136,9 +150,9 @@ func (r *LineResult) DefaultDocumentName() string {
 // checkLeaf recomputes one leaf, places it in its tree, opens the token of
 // the tree and, on request, checks the Stellar transaction.
 func (w *Workspace) checkLeaf(ctx context.Context, res *LineResult, used map[string]bool, horizon string, opts Options,
-	title, prefix string, fields []string, facts map[string]string, hash, tree, index string) {
+	title, kind, prefix string, fields []string, facts map[string]string, hash, tree, index string) {
 	b := w.Bundle
-	l := pdfv.Leaf{Title: title, Fields: fields, Facts: facts, Hash: hash, Tree: tree}
+	l := pdfv.Leaf{Title: title, Kind: kind, Fields: fields, Facts: facts, Hash: hash, Tree: tree}
 	l.Index, _ = strconv.Atoi(index)
 	recomputed := leafv.FromMap(prefix, fields, facts)
 	l.HashOK = recomputed == hash
@@ -201,12 +215,13 @@ func (w *Workspace) checkLeaf(ctx context.Context, res *LineResult, used map[str
 }
 
 // lineMessage rebuilds the message of a line from the messages archive,
-// compares it with the line and writes the exact message when asked.
+// compares it with the line and writes the exact message when asked. It
+// serves the message of the line and the one of each renewed link.
 // Without the archive, message_hash is taken as the proof file has it.
-func (w *Workspace) lineMessage(res *LineResult, row bundle.Row, opts LineOptions) pdfv.MessageDoc {
+func (w *Workspace) lineMessage(res *LineResult, title string, row bundle.Row, write bool, emlOut string) pdfv.MessageDoc {
 	b := w.Bundle
 	doc := pdfv.MessageDoc{Provided: b.Messages != nil, Composed: row["message_hash"] != "", Expected: row["message_hash"]}
-	res.say("Message")
+	res.say("%s", title)
 	switch {
 	case !doc.Composed:
 		res.say("  aucun message : la ligne a été écartée avant l'envoi")
@@ -242,10 +257,10 @@ func (w *Workspace) lineMessage(res *LineResult, row bundle.Row, opts LineOption
 		res.say("  message     non écrit : ce qui a été reconstitué n'est pas le message que la preuve désigne")
 		return doc
 	}
-	if !opts.WriteEML {
+	if !write {
 		return doc
 	}
-	path := opts.EMLOut
+	path := emlOut
 	if path == "" {
 		path = DefaultOutName(row["ms_id"], res.Started, "eml")
 	}

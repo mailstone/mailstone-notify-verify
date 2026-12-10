@@ -39,8 +39,11 @@ type App struct {
 	startupPath string
 	ws          *verify.Workspace
 	opened      *Opened
-	bundleRes   *verify.BundleResult
-	lineRes     *verify.LineResult
+	// attestations are the files of attestations the operator chose for the
+	// open archive; those found beside it are read without being named.
+	attestations []string
+	bundleRes    *verify.BundleResult
+	lineRes      *verify.LineResult
 }
 
 // Error codes the page translates.
@@ -51,6 +54,7 @@ var (
 	errNoMessage   = errors.New("E_NO_MESSAGE")
 	errCancelled   = errors.New("E_CANCELLED")
 	errNoGuide     = errors.New("E_NO_GUIDE")
+	errNotAttest   = errors.New("E_NOT_ATTESTATIONS")
 )
 
 // NewApp prepares the configuration and cache folders.
@@ -78,6 +82,11 @@ func (a *App) startup(ctx context.Context) {
 	if s, err := loadSettings(a.configDir); err == nil && s.TSAAnchors != "" {
 		if err := verify.AddAnchorsFile(s.TSAAnchors); err != nil {
 			runtime.LogWarningf(ctx, "ancres : %v", err)
+		}
+	}
+	if s, err := loadSettings(a.configDir); err == nil && s.GroupKeys != "" {
+		if err := verify.AddGroupsFile(s.GroupKeys); err != nil {
+			runtime.LogWarningf(ctx, "clés de groupe : %v", err)
 		}
 	}
 	// Files dropped on the window: the paths are known here only.
@@ -135,10 +144,10 @@ func (a *App) SaveSettings(s Settings) error {
 	if err := saveSettings(a.configDir, s); err != nil {
 		return err
 	}
-	if s.TSAAnchors != "" {
-		return verify.AddAnchorsFile(s.TSAAnchors)
+	if err := verify.AddAnchorsFile(s.TSAAnchors); err != nil {
+		return err
 	}
-	return nil
+	return verify.AddGroupsFile(s.GroupKeys)
 }
 
 // FileDigest is a file and its SHA-256.
@@ -251,7 +260,7 @@ func (a *App) OpenDeliverable(path string) (*Opened, error) {
 	if err != nil {
 		return nil, err
 	}
-	ws, err := verify.Open(a.ctx, path, verify.OpenOptions{})
+	ws, err := verify.Open(a.ctx, path, verify.OpenOptions{NamedAttestationsOnly: true})
 	if err != nil {
 		return nil, err
 	}
@@ -267,8 +276,44 @@ func (a *App) OpenDeliverable(path string) (*Opened, error) {
 	if a.ws != nil {
 		a.ws.Close()
 	}
-	a.ws, a.opened, a.bundleRes, a.lineRes = ws, o, nil, nil
+	a.ws, a.opened, a.bundleRes, a.lineRes, a.attestations = ws, o, nil, nil, nil
 	return o, nil
+}
+
+// ChooseAttestations lets the operator name the file of attestations of MOA
+// Network the issuer saved from their customer area: an optional control,
+// the archive is verified without it. The open archive is read again with
+// the file; the page then runs the verification. False when nothing was
+// chosen.
+func (a *App) ChooseAttestations(title, filterName string) (bool, error) {
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: title, Filters: []runtime.FileFilter{{DisplayName: filterName, Pattern: "*.csv;*.json"}}})
+	if err != nil || path == "" {
+		return false, err
+	}
+	return a.UseAttestations(path)
+}
+
+// UseAttestations takes the file of attestations at path for the open proof
+// archive: the one the operator chose, or dropped on the window.
+func (a *App) UseAttestations(path string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.ws == nil || a.opened == nil {
+		return false, errNoWorkspace
+	}
+	if a.ws.Kind != verify.Proof {
+		return false, errNotProof
+	}
+	if !bundle.IsFingerprintsPath(path) {
+		return false, errNotAttest
+	}
+	ws, err := verify.Open(a.ctx, a.opened.Path, verify.OpenOptions{Attestations: []string{path}, NamedAttestationsOnly: true})
+	if err != nil {
+		return false, err
+	}
+	a.ws.Close()
+	a.ws, a.bundleRes, a.lineRes, a.attestations = ws, nil, nil, []string{path}
+	return true, nil
 }
 
 func (a *App) workspace() (*verify.Workspace, Settings, error) {
@@ -279,6 +324,13 @@ func (a *App) workspace() (*verify.Workspace, Settings, error) {
 	}
 	s, _ := loadSettings(a.configDir)
 	return a.ws, s, nil
+}
+
+// chosenAttestations are the files of attestations named for the open archive.
+func (a *App) chosenAttestations() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.attestations...)
 }
 
 // cliCommand is the msn-verify command equivalent to what the page asked:
@@ -296,6 +348,9 @@ func cliCommand(sub, path, arg string, s Settings) string {
 	}
 	if s.TSAAnchors != "" {
 		parts = append(parts, "--tsa-anchors", quote(s.TSAAnchors))
+	}
+	if s.GroupKeys != "" && sub == "bundle" {
+		parts = append(parts, "--moa-group-keys", quote(s.GroupKeys))
 	}
 	return strings.Join(parts, " ")
 }
@@ -342,7 +397,11 @@ func (a *App) VerifyBundle() (*BundleOutcome, error) {
 	if ws.Kind != verify.Proof {
 		return nil, errNotProof
 	}
-	opts := verify.Options{Stellar: s.Stellar, Horizon: s.Horizon, Command: cliCommand("bundle", ws.Path, "", s)}
+	command := cliCommand("bundle", ws.Path, "", s)
+	for _, p := range a.chosenAttestations() {
+		command += " --attestations " + quote(p)
+	}
+	opts := verify.Options{Stellar: s.Stellar, Horizon: s.Horizon, Command: command}
 	res, err := ws.VerifyBundle(a.ctx, opts, func(e verify.Event) { runtime.EventsEmit(a.ctx, "log", e.Message) })
 	if err != nil {
 		return nil, err
@@ -409,6 +468,7 @@ type LineOutcome struct {
 	Trace       []string          `json:"trace"`
 	Leaves      []pdfv.Leaf       `json:"leaves"`
 	Message     pdfv.MessageDoc   `json:"message"`
+	Link        *pdfv.LinkDoc     `json:"link"` // the confidential link of the line, null without codes
 	Row         map[string]string `json:"row"`
 	Started     time.Time         `json:"started"`
 	DurationMs  int64             `json:"durationMs"`
@@ -433,7 +493,7 @@ func (a *App) VerifyLine(msID string) (*LineOutcome, error) {
 	a.mu.Lock()
 	a.lineRes = res
 	a.mu.Unlock()
-	return &LineOutcome{MsID: msID, OK: res.OK, Verdict: res.Verdict, Trace: res.Trace, Leaves: res.Leaves, Message: res.Message, Row: res.Row,
+	return &LineOutcome{MsID: msID, OK: res.OK, Verdict: res.Verdict, Trace: res.Trace, Leaves: res.Leaves, Message: res.Message, Link: res.Link, Row: res.Row,
 		Started: res.Started, DurationMs: res.Finished.Sub(res.Started).Milliseconds(), Command: opts.Command, DefaultName: res.DefaultDocumentName()}, nil
 }
 

@@ -3,6 +3,8 @@ package verify
 import (
 	"context"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
@@ -82,8 +84,64 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		lignes += fmt.Sprintf(" · %d corrigées par un événement postérieur", rep.Corrections)
 	}
 	out = append(out, lignes)
+	if c := rep.Codes; c != nil {
+		state := "feuilles recalculées, événements signés par le service de lecture"
+		if !c.OK {
+			state = "NON CONFORME"
+		}
+		out = append(out, fmt.Sprintf("codes    %d dépôts · %d événements de lecture · %d liens lus · %s", c.Deposits, c.Readings, c.LinksRead, state))
+		out = append(out, fmt.Sprintf("  · lecture par destinataire : %d ont lu leur lien, %d ne l'ont pas lu (sur %d) · %d tentatives refusées · %d liens révoqués par l'émetteur",
+			c.RecipientsRead, c.Recipients-c.RecipientsRead, c.Recipients, c.Refused, c.Revoked))
+		if c.ByContent["document"]+c.ByContent["both"] > 0 {
+			out = append(out, fmt.Sprintf("  · contenu des liens : %d code seul, %d document seul, %d code et document",
+				c.ByContent["code"], c.ByContent["document"], c.ByContent["both"]))
+		}
+		if c.ByContent["generated"] > 0 {
+			out = append(out, fmt.Sprintf("  · %d liens dont le code est créé à la lecture (aucun code déposé)", c.ByContent["generated"]))
+		}
+		if len(c.ByEvent) > 0 {
+			kinds := make([]string, 0, len(c.ByEvent))
+			for k := range c.ByEvent {
+				kinds = append(kinds, k)
+			}
+			sort.Strings(kinds)
+			parts := make([]string, 0, len(kinds))
+			for _, k := range kinds {
+				parts = append(parts, fmt.Sprintf("%s %d", k, c.ByEvent[k]))
+			}
+			out = append(out, "  · événements : "+strings.Join(parts, ", "))
+		}
+		if c.JournalKey != "" {
+			out = append(out, "  · clé du journal des lectures (SHA-256) : "+c.JournalKey)
+		}
+		if c.Generated > 0 {
+			switch {
+			case !c.AttestationsChecked:
+				out = append(out, fmt.Sprintf("  · attestations du réseau : contrôle facultatif non demandé (%d empreintes de vérification déposées ; --attestations pour contrôler celles reçues par l'émetteur)", c.Fingerprints))
+			case c.AttestationsMissing > 0:
+				out = append(out, fmt.Sprintf("  · attestations du réseau : %d empreintes présentées, %d attestées par le groupe pour l'identité de leur dépôt ; %d empreintes déposées absentes des fichiers fournis",
+					c.Attestations, c.AttestationsOK, c.AttestationsMissing))
+			default:
+				out = append(out, fmt.Sprintf("  · attestations du réseau : %d empreintes présentées, %d attestées par le groupe pour l'identité de leur dépôt ; toutes les empreintes déposées sont couvertes",
+					c.Attestations, c.AttestationsOK))
+			}
+			if c.GroupKey != "" {
+				out = append(out, "  · "+pdfv.GroupLine(c.GroupKnown, c.GroupAdded, c.GroupName)+" (SHA-256 de la clé : "+c.GroupKey+")")
+			}
+		}
+		if c.Renewals > 0 {
+			out = append(out, fmt.Sprintf("  · liens renouvelés : %d ordres de renouvellement, %d conformes ; %d messages de nouveau lien, %d conformes",
+				c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK))
+		}
+	}
+	if rep.JournalEvents > 0 {
+		out = append(out, fmt.Sprintf("journal  %d événements de campagne chaînés · %d conformes", rep.JournalEvents, rep.JournalEventsOK))
+	}
 	out = append(out, fmt.Sprintf("arbres   %d · %d racines reconstruites · %d en échec", rep.Trees, rep.TreesOK, rep.TreesKO))
 	out = append(out, fmt.Sprintf("jetons   %d · %d valides et couvrant leur racine · %d en échec", rep.Tokens, rep.TokensOK, rep.TokensKO))
+	if rep.TokensUntrusted > 0 {
+		out = append(out, fmt.Sprintf("  · %d jetons signés par une autorité d'horodatage que l'outil ne reconnaît pas : %s (pour une archive d'essai, donner son certificat par --tsa-anchors)", rep.TokensUntrusted, strings.Join(rep.UntrustedSigners, ", ")))
+	}
 	if rep.Tokens > 0 {
 		if rep.TokenOrderOK {
 			out = append(out, "ordre    horodatages dans l'ordre des arbres : ouverture, séquences, clôture")
@@ -98,7 +156,9 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		}
 		out = append(out, fmt.Sprintf("résultat %d lignes · %s", rep.ResultRows, state))
 	}
-	if withStellar {
+	if withStellar && rep.Stellar == 0 {
+		out = append(out, "stellar  aucune transaction dans cette archive : ancrage Stellar non activé pour cette campagne")
+	} else if withStellar {
 		out = append(out, fmt.Sprintf("stellar  %d transactions · %d confirmées avec le bon mémo", rep.Stellar, rep.StellarOK))
 	}
 	if rep.Seal != nil && rep.Seal.Signed {
@@ -131,11 +191,30 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, exec pdfv.Execution) pdfv.BundleDoc {
 	doc := pdfv.BundleDoc{Campaign: b.CampaignID(), Exec: exec,
 		Lines: rep.Lines, LinesOK: rep.LinesOK, LinesKO: rep.LinesKO, Trees: rep.Trees, TreesOK: rep.TreesOK, TreesKO: rep.TreesKO,
-		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
+		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, TokensUntrusted: rep.TokensUntrusted, UntrustedSigners: rep.UntrustedSigners, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
 		ClosingChecked: b.Closing != nil, ClosingOK: rep.ClosingOK, Problems: rep.Problems, OK: rep.OK(),
 		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
 		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK, OriginalSHA256: rep.OriginalSHA256,
 		ResultChecked: rep.ResultChecked, ResultOK: rep.ResultOK, ResultRows: rep.ResultRows, Corrections: rep.Corrections, TokenOrderOK: rep.TokenOrderOK}
+	if c := rep.Codes; c != nil {
+		doc.CodesChecked, doc.CodesOK, doc.CodeDeposits, doc.CodeDepositsOK = true, c.OK, c.Deposits, c.DepositsOK
+		doc.CodeReadings, doc.CodeReadingsOK, doc.CodeLinksRead, doc.CodeJournalKey = c.Readings, c.ReadingsOK, c.LinksRead, c.JournalKey
+		doc.CodeRecipients, doc.CodeRecipientsRead, doc.CodeRefused, doc.CodeRevoked, doc.CodeRecipientsRenewed = c.Recipients, c.RecipientsRead, c.Refused, c.Revoked, c.RecipientsRenewed
+		doc.CodeRenewals, doc.CodeRenewalsOK, doc.CodeRenewalLines, doc.CodeRenewalLinesOK = c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK
+		doc.SMSRequested, doc.SMSSent, doc.SMSConfirmed = c.ByEvent["sms_requested"], c.ByEvent["sms_sent"], c.ByEvent["sms_confirmed"]
+		doc.SMSRefused, doc.SMSFailed = c.ByEvent["sms_refused"]+c.ByEvent["sms_exhausted"], c.ByEvent["sms_failed"]
+		doc.CodeGenerated, doc.CodeFingerprints, doc.CodeGroupKey = c.Generated, c.Fingerprints, c.GroupKey
+		doc.CodeGroupKnown, doc.CodeGroupAdded, doc.CodeGroupName = c.GroupKnown, c.GroupAdded, c.GroupName
+		doc.AttestationsChecked, doc.Attestations, doc.AttestationsOK, doc.AttestationsMissing = c.AttestationsChecked, c.Attestations, c.AttestationsOK, c.AttestationsMissing
+		for i, name := range c.AttestationNames {
+			row := pdfv.FileRow{Name: name}
+			if i < len(c.AttestationHashes) {
+				row.SHA256 = c.AttestationHashes[i]
+			}
+			doc.AttestationSources = append(doc.AttestationSources, row)
+		}
+	}
+	doc.CampaignEvents, doc.CampaignEventsOK = rep.JournalEvents, rep.JournalEventsOK
 	if rep.Seal != nil && rep.Seal.Signed {
 		doc.Seal = pdfv.SealRow{Present: true, OK: rep.SealOK, Signer: rep.Seal.Signer + " (" + rep.Seal.SignerOrg + ")", Issuer: rep.Seal.Issuer,
 			SignedAt: "-", FilesNamed: rep.SealFiles, Note: rep.Seal.SignatureNote}

@@ -10,11 +10,14 @@ package testbundle
 import (
 	"bytes"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -29,9 +32,11 @@ import (
 
 	"github.com/digitorus/timestamp"
 	"github.com/go-pdf/fpdf"
+	bls "github.com/kilic/bls12-381"
 
 	"github.com/mailstone/mailstone-notify-verify/internal/leafv"
 	"github.com/mailstone/mailstone-notify-verify/internal/merklev"
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 	"github.com/mailstone/mailstone-notify-verify/internal/msgv"
 )
 
@@ -118,7 +123,22 @@ type Options struct {
 	// OpenV2 alone gives a version 2 leaf with an empty fingerprint.
 	Original []byte
 	OpenV2   bool
-	Now      time.Time
+	// Codes makes it a campaign of confidential codes: a deposit per line,
+	// reading events signed by a throwaway reading journal, codes.csv,
+	// codes.json and the trees of the codes.
+	Codes bool
+	// Journal (without Codes): the campaign has its journal, in a tree of
+	// the stage "journal" (with Codes the journal is always there, among the
+	// leaves of the links).
+	Journal bool
+	// Generated (with Codes): the code of each link is produced at the
+	// reading, the deposits hold none.
+	Generated bool
+	// Renewal renews the link of the second line (with Codes, two lines at
+	// least): a message added after those of the file, proven in
+	// preuve-renouvellements.csv, a new deposit and the order of the renewal.
+	Renewal bool
+	Now     time.Time
 }
 
 // Line is one recipient of the synthetic campaign.
@@ -134,6 +154,17 @@ type Bundle struct {
 	Authority  *Authority
 	AnchorsPEM []byte
 	Trees      []string // in token order: open-1, emission-1, delivery-1[, delivery-2][, close-1]
+	// JournalKey signs the events of the reading journal (Options.Codes).
+	JournalKey ed25519.PrivateKey
+	// Attestations (Options.Generated) is the file of attestations the issuer
+	// would save: one line per link whose code was produced (the first two).
+	// It is not written in Dir. GroupSign signs as the group of the network
+	// does, for the tests that forge a line.
+	Attestations []byte
+	GroupSign    func(identity, fingerprint string) string
+	// GroupKey is the public key of that group, what the verifier must trust
+	// (moav.AddGroups).
+	GroupKey string
 }
 
 type tree struct {
@@ -153,6 +184,12 @@ const proofHeader = "ms_id;campaign_id;recipient_email;customer_ref;message_id;c
 const treesHeader = "tree;stage;seq;root;leaf_count;closed_at;prev_tree;prev_root;prev_tsa_sha256;tsa_file;tsa_sha256;tsa_provider;tsa_serial;tsa_time;tsa_fallback;stellar_network;stellar_tx;stellar_ledger;stellar_time;status"
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+func randBytes(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b)
+	return b
+}
 
 func randHex(n int) string {
 	b := make([]byte, n)
@@ -334,6 +371,79 @@ func Build(dir string, opts Options) (*Bundle, error) {
 		trees = append(trees, corr)
 	}
 
+	// 4 bis. A renewed link: its message is a line added after those of the
+	// file, with its own leaves in trees that follow the others.
+	var renewed map[string]string
+	if opts.Codes && opts.Renewal && opts.Lines > 1 {
+		of := b.Lines[1]
+		l := Line{MsID: fmt.Sprintf("%s-%07d", short, opts.Lines+1), Recipient: of.Recipient, Name: of.Name}
+		msgID := fmt.Sprintf("%s.%s.%s@example.test", short, l.MsID, randHex(3))
+		_, exact := message(campaign, l, msgID, t0.Add(20*time.Minute), nil)
+		if err := write(dir, "messages/"+l.MsID+".eml", exact); err != nil {
+			return nil, err
+		}
+		renewed = map[string]string{"ms_id": l.MsID, "campaign_id": campaign, "recipient_email": l.Recipient, "customer_ref": l.Name, "message_id": msgID,
+			"content_hash": randHex(32), "attachments_hash": msgv.AttachmentsHash(nil), "message_hash": sha(exact),
+			"submitted_at": stamp(t0.Add(20 * time.Minute)), "relay": "tem", "relay_ref": randHex(8), "relay_response": "250 2.0.0 OK",
+			"renewal_of": rows[1]["ms_id"]}
+		em := &tree{name: "emission-2", stage: "emission", seq: 2}
+		em.link(emission)
+		renewed["emission_leaf"] = leafv.FromMap(leafv.Emission, leafv.EmissionFields, renewed)
+		renewed["emission_tree"], renewed["emission_index"] = em.name, "1"
+		em.leaves = append(em.leaves, renewed["emission_leaf"])
+		if err := b.anchor(em, t0.Add(42*time.Minute)); err != nil {
+			return nil, err
+		}
+		lastDelivery := trees[len(trees)-1]
+		de := &tree{name: fmt.Sprintf("delivery-%d", lastDelivery.seq+1), stage: "delivery", seq: lastDelivery.seq + 1}
+		de.link(lastDelivery)
+		renewed["delivery_status"], renewed["smtp_code"], renewed["smtp_response"] = "delivered", "250", "250 2.0.0 OK: queued as "+randHex(6)
+		renewed["delivered_at"], renewed["try_count"], renewed["provider_event_id"] = stamp(t0.Add(21*time.Minute)), "1", randHex(8)
+		renewed["delivery_leaf"] = leafv.FromMap(leafv.Delivery, leafv.DeliveryFields, renewed)
+		renewed["delivery_tree"], renewed["delivery_index"] = de.name, "1"
+		de.leaves = append(de.leaves, renewed["delivery_leaf"])
+		if err := b.anchor(de, t0.Add(43*time.Minute)); err != nil {
+			return nil, err
+		}
+		trees = append(trees, em, de)
+	}
+
+	// 4 ter. The codes: a deposit per line, then what the reading journal saw.
+	var codesCSV, codesJSON, journalCSV []byte
+	if opts.Codes {
+		var secretTrees []*tree
+		if codesCSV, codesJSON, journalCSV, secretTrees, err = b.codes(campaign, rows, renewed, open, t0, opts.Generated); err != nil {
+			return nil, err
+		}
+		trees = append(trees, secretTrees...)
+	} else if opts.Journal {
+		jt := &tree{name: "journal-1", stage: "journal", seq: 1}
+		jt.link(open)
+		var journal bytes.Buffer
+		journal.WriteString(journalHeader + "\n")
+		jcols := strings.Split(journalHeader, ";")
+		prev := ""
+		for i, e := range [][4]string{{"prepare", "alice", "done", "line_count=" + strconv.Itoa(len(rows))}, {"start", "alice", "done", "force=false"},
+			{"status", "service", "done", "status=sent"}, {"close", "alice", "done", "force=true"}, {"status", "service", "done", "status=closing"}} {
+			row := map[string]string{"campaign_id": campaign, "seq": strconv.Itoa(i + 1), "prev_leaf": prev, "event": e[0], "actor": e[1],
+				"at": stamp(t0.Add(time.Duration(i+1) * 5 * time.Minute)), "outcome": e[2], "detail": e[3]}
+			row["leaf"] = leafv.FromMap(leafv.CampaignEvent, leafv.CampaignEventFields, row)
+			row["tree"], row["index"] = jt.name, strconv.Itoa(len(jt.leaves))
+			jt.leaves = append(jt.leaves, row["leaf"])
+			prev = row["leaf"]
+			vals := make([]string, len(jcols))
+			for k, c := range jcols {
+				vals[k] = row[c]
+			}
+			journal.WriteString(strings.Join(vals, ";") + "\n")
+		}
+		if err := b.anchor(jt, t0.Add(50*time.Minute)); err != nil {
+			return nil, err
+		}
+		trees = append(trees, jt)
+		journalCSV = journal.Bytes()
+	}
+
 	// 5. The delivered files.
 	var proof bytes.Buffer
 	proof.WriteString(proofHeader + "\n")
@@ -346,7 +456,11 @@ func Build(dir string, opts Options) (*Bundle, error) {
 		proof.WriteString(strings.Join(vals, ";") + "\n")
 	}
 	var result bytes.Buffer
-	result.WriteString("Civilité;Prénom NOM;Adresse mail;ms_id;ms_statut;ms_date;ms_detail\n")
+	result.WriteString("Civilité;Prénom NOM;Adresse mail;ms_id;ms_statut;ms_date;ms_detail")
+	if opts.Codes {
+		result.WriteString(";ms_lien;ms_lien_date;ms_lien_refus")
+	}
+	result.WriteString("\n")
 	status := map[string]string{"delivered": "Acheminé", "mailbox_not_found": "Adresse inconnue", "dropped": "Refusé par le serveur du destinataire"}
 	for i, l := range b.Lines {
 		inputLine := strings.Split(strings.TrimRight(input.String(), "\n"), "\n")[i+1]
@@ -360,7 +474,17 @@ func Build(dir string, opts Options) (*Bundle, error) {
 		if at, err := time.Parse(time.RFC3339Nano, date); err == nil {
 			date = at.In(time.FixedZone("CET", 3600)).Format("02/01/2006 15:04:05")
 		}
-		result.WriteString(inputLine + ";" + row["ms_id"] + ";" + status[st] + ";" + date + ";" + detail + "\n")
+		link := ""
+		if opts.Codes {
+			link = ";Non ouvert;;"
+			if i < 2 {
+				link = ";Lu;" + t0.Add(time.Duration(10+i)*time.Minute).In(time.FixedZone("CET", 3600)).Format("02/01/2006 15:04:05") + ";"
+			}
+			if i == 1 {
+				link += "1"
+			}
+		}
+		result.WriteString(inputLine + ";" + row["ms_id"] + ";" + status[st] + ";" + date + ";" + detail + link + "\n")
 	}
 	var treesCSV bytes.Buffer
 	treesCSV.WriteString(treesHeader + "\n")
@@ -373,14 +497,27 @@ func Build(dir string, opts Options) (*Bundle, error) {
 		return nil, err
 	}
 	guide := []byte("# Guide technique (dossier de test)\n\nCe dossier a été produit par les tests de MailStone Notify Verify : adresses example.test, autorité d'horodatage de test. Les règles de la preuve sont celles du guide remis avec chaque archive réelle : feuille = SHA-256 du préfixe et des champs séparés par LF ; arbre = SHA-256(gauche || droite), nœud impair apparié à lui-même, feuille de lien à l'index 0 ; jeton RFC 3161 sur la racine.\n")
-	for name, data := range map[string][]byte{"preuve.csv": proof.Bytes(), "resultat.csv": result.Bytes(), "trees.csv": treesCSV.Bytes(), "rapport.pdf": report, "GUIDE-TECHNIQUE.md": guide} {
+	files := map[string][]byte{"preuve.csv": proof.Bytes(), "resultat.csv": result.Bytes(), "trees.csv": treesCSV.Bytes(), "rapport.pdf": report, "GUIDE-TECHNIQUE.md": guide}
+	if opts.Codes {
+		files["codes.csv"], files["codes.json"], files["journal-campagne.csv"] = codesCSV, codesJSON, journalCSV
+	} else if opts.Journal {
+		files["journal-campagne.csv"] = journalCSV
+	}
+	if renewed != nil {
+		vals := make([]string, len(cols))
+		for i, c := range cols {
+			vals[i] = renewed[c]
+		}
+		files["preuve-renouvellements.csv"] = []byte(proofHeader + "\n" + strings.Join(vals, ";") + "\n")
+	}
+	for name, data := range files {
 		if err := write(dir, name, data); err != nil {
 			return nil, err
 		}
 	}
 	b.Trees = []string{"open-1", "emission-1", "delivery-1"}
-	if len(trees) == 3 {
-		b.Trees = append(b.Trees, "delivery-2")
+	for _, t := range trees[2:] {
+		b.Trees = append(b.Trees, t.name)
 	}
 	if opts.Unclosed {
 		return b, nil
@@ -399,6 +536,195 @@ func Build(dir string, opts Options) (*Bundle, error) {
 	}
 	b.Trees = append(b.Trees, "close-1")
 	return b, nil
+}
+
+// codesHeader is the header of codes.csv.
+const codesHeader = "kind;campaign_id;ms_id;recipient_email;link_id;content;document_sha256;sealed_sha256;sealed_size;exact_message_hash;message_hash;max_reads;expires_at;deposited_at;identity;deposit_leaf;event_kind;event_at;journal_seq;journal_event_hash;journal_key;renewal_no;former_ms_id;former_link_id;new_ms_id;new_link_id;new_deposit_leaf;requested_by;requested_at;send_after;notice;journal_prev;journal_sig;leaf;tree;index"
+
+// journalHeader is the header of journal-campagne.csv.
+const journalHeader = "campaign_id;seq;prev_leaf;event;actor;at;outcome;reason;detail;leaf;tree;index"
+
+// codes builds what a campaign of confidential codes adds: a deposit leaf per
+// line in a first tree, then the events of a reading journal (the first link
+// read once, the second read then tried again, with an event of another
+// campaign in between) in a second tree. The journal is signed by a key
+// created here; JournalKey keeps it for the tests that forge an event.
+//
+// The journal of the campaign goes with them: the preparation and the start
+// in the first tree, the end of the sending in the second. With renewed (the
+// proof row of the message of a renewed link), the second line had its link
+// renewed: a deposit for the new link, the order of the renewal and its event
+// of the journal join the second tree.
+func (b *Bundle) codes(campaign string, rows []map[string]string, renewed map[string]string, open *tree, t0 time.Time, generated bool) (csvData, jsonData, journalData []byte, trees []*tree, err error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	var journal bytes.Buffer
+	journal.WriteString(journalHeader + "\n")
+	jcols := strings.Split(journalHeader, ";")
+	jseq, jprev := 0, ""
+	journalEvent := func(t *tree, event, actor string, at time.Time, outcome, reason, detail string) {
+		jseq++
+		row := map[string]string{"campaign_id": campaign, "seq": strconv.Itoa(jseq), "prev_leaf": jprev, "event": event, "actor": actor, "at": stamp(at),
+			"outcome": outcome, "reason": reason, "detail": detail}
+		row["leaf"] = leafv.FromMap(leafv.CampaignEvent, leafv.CampaignEventFields, row)
+		row["tree"], row["index"] = t.name, strconv.Itoa(len(t.leaves))
+		t.leaves = append(t.leaves, row["leaf"])
+		jprev = row["leaf"]
+		vals := make([]string, len(jcols))
+		for i, c := range jcols {
+			vals[i] = row[c]
+		}
+		journal.WriteString(strings.Join(vals, ";") + "\n")
+	}
+	b.JournalKey = priv
+	keySHA := sha(pub)
+	cols := strings.Split(codesHeader, ";")
+	var out bytes.Buffer
+	out.WriteString(codesHeader + "\n")
+	emit := func(row map[string]string) {
+		vals := make([]string, len(cols))
+		for i, c := range cols {
+			vals[i] = row[c]
+		}
+		out.WriteString(strings.Join(vals, ";") + "\n")
+	}
+	// The group of the network, for codes produced at the reading: a secret
+	// scalar, its public key in G2, signatures in G1.
+	groupSecret := new(big.Int).SetBytes(randBytes(31))
+	g2 := bls.NewG2()
+	groupKey := hex.EncodeToString(g2.ToCompressed(g2.MulScalarBig(g2.New(), g2.One(), groupSecret)))
+	b.GroupKey = groupKey
+	b.GroupSign = func(identity, fingerprint string) string {
+		id, _ := hex.DecodeString(identity)
+		msg := moav.AttestMessage([moav.IdentityLen]byte(id), []byte(fingerprint))
+		g1 := bls.NewG1()
+		h, _ := g1.HashToCurve(msg[:], []byte(moav.DST))
+		return hex.EncodeToString(g1.ToCompressed(g1.MulScalarBig(g1.New(), h, groupSecret)))
+	}
+	identities := map[string]string{}
+	var attested []map[string]any
+	deposits := &tree{name: "secret-1", stage: "secret", seq: 1}
+	deposits.link(open)
+	type dep struct{ link, leaf, ms string }
+	var deps []dep
+	for i, r := range rows {
+		row := map[string]string{"kind": "deposit", "campaign_id": campaign, "ms_id": r["ms_id"], "recipient_email": r["recipient_email"],
+			"link_id": "r" + randHex(11), "content": "code", "sealed_sha256": randHex(32), "sealed_size": "77",
+			"exact_message_hash": randHex(32), "message_hash": r["message_hash"],
+			"max_reads": "1", "expires_at": stamp(t0.Add(30 * 24 * time.Hour)), "deposited_at": stamp(t0.Add(time.Duration(i) * time.Millisecond))}
+		switch {
+		case generated:
+			row["content"], row["sealed_size"], row["identity"] = "generated", "412", randHex(32)
+			identities[row["link_id"]] = row["identity"]
+		case i == 0:
+			// The first link hands over a document with its code.
+			row["content"], row["sealed_size"], row["document_sha256"] = "both", "248113", randHex(32)
+		}
+		row["leaf"] = leafv.FromMap(leafv.SecretDeposit, leafv.SecretDepositFields, row)
+		row["tree"], row["index"] = deposits.name, strconv.Itoa(len(deposits.leaves))
+		deposits.leaves = append(deposits.leaves, row["leaf"])
+		deps = append(deps, dep{row["link_id"], row["leaf"], row["ms_id"]})
+		emit(row)
+	}
+	journalEvent(deposits, "prepare", "alice", t0.Add(time.Second), "done", "", "line_count="+strconv.Itoa(len(rows)))
+	journalEvent(deposits, "start", "alice", t0.Add(6*time.Second), "done", "", "force=false")
+	if err := b.anchor(deposits, t0.Add(8*time.Second)); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	readings := &tree{name: "secret-2", stage: "secret", seq: 2}
+	readings.link(deposits)
+	seq, prev := uint64(0), ""
+	event := func(d *dep, kind string, at time.Time) {
+		seq++
+		link, camp := "r"+randHex(11), "une-autre-campagne"
+		if d != nil {
+			link, camp = d.link, campaign
+		}
+		buf := []byte("msn-secret/journal:v1")
+		buf = binary.BigEndian.AppendUint64(buf, seq)
+		buf = binary.BigEndian.AppendUint64(buf, uint64(at.UnixNano()))
+		for _, s := range []string{kind, link, camp, prev} {
+			buf = binary.BigEndian.AppendUint32(buf, uint32(len(s)))
+			buf = append(buf, s...)
+		}
+		sum := sha256.Sum256(buf)
+		hash := hex.EncodeToString(sum[:])
+		if d != nil {
+			row := map[string]string{"kind": "reading", "campaign_id": campaign, "ms_id": d.ms, "link_id": d.link, "deposit_leaf": d.leaf,
+				"event_kind": kind, "event_at": stamp(at), "journal_seq": strconv.FormatUint(seq, 10), "journal_event_hash": hash, "journal_key": keySHA,
+				"journal_prev": prev, "journal_sig": hex.EncodeToString(ed25519.Sign(priv, sum[:]))}
+			row["leaf"] = leafv.FromMap(leafv.SecretReading, leafv.SecretReadingFields, row)
+			row["tree"], row["index"] = readings.name, strconv.Itoa(len(readings.leaves))
+			readings.leaves = append(readings.leaves, row["leaf"])
+			emit(row)
+		}
+		prev = hash
+	}
+	at := func(minutes int) time.Time {
+		return t0.Add(time.Duration(minutes) * time.Minute).Truncate(time.Millisecond)
+	}
+	// The code of a link produced by the network: its verification
+	// fingerprint is attested by the group, then deposited.
+	produced := func(d *dep, minute int) {
+		if !generated {
+			return
+		}
+		event(d, "fingerprint", at(minute))
+		fp := "$2b$10$" + randHex(26) + "." // the shape of a bcrypt fingerprint
+		attested = append(attested, map[string]any{"line": len(attested) + 1, "link_id": d.link, "identity": identities[d.link], "fingerprint": fp,
+			"attestation": b.GroupSign(identities[d.link], fp), "revoked": false})
+	}
+	event(&deps[0], "read", at(10))
+	produced(&deps[0], 10)
+	event(&deps[0], "dropped", at(10))
+	event(nil, "read", at(11))
+	if len(deps) > 1 {
+		event(&deps[1], "read", at(11))
+		produced(&deps[1], 11)
+		event(&deps[1], "dropped", at(11))
+		event(&deps[1], "refused_consumed", at(12))
+	}
+	journalEvent(readings, "status", "service", at(13), "done", "", "status=sent")
+	if renewed != nil && len(deps) > 1 {
+		// The second line asks for a new link: refused once, then done.
+		journalEvent(readings, "secret_renew", "alice", at(18), "failed", "nouveau code absent", "line_no=2")
+		of := deps[1]
+		row := map[string]string{"kind": "deposit", "campaign_id": campaign, "ms_id": renewed["ms_id"], "recipient_email": renewed["recipient_email"],
+			"link_id": "r" + randHex(11), "content": "code", "sealed_sha256": randHex(32), "sealed_size": "77",
+			"exact_message_hash": randHex(32), "message_hash": renewed["message_hash"],
+			"max_reads": "1", "expires_at": stamp(t0.Add(30 * 24 * time.Hour)), "deposited_at": stamp(at(19))}
+		row["leaf"] = leafv.FromMap(leafv.SecretDeposit, leafv.SecretDepositFields, row)
+		row["tree"], row["index"] = readings.name, strconv.Itoa(len(readings.leaves))
+		readings.leaves = append(readings.leaves, row["leaf"])
+		emit(row)
+		order := map[string]string{"kind": "renewal", "campaign_id": campaign, "ms_id": of.ms, "recipient_email": renewed["recipient_email"], "renewal_no": "1",
+			"former_ms_id": of.ms, "former_link_id": of.link, "new_ms_id": renewed["ms_id"], "new_link_id": row["link_id"], "new_deposit_leaf": row["leaf"],
+			"requested_by": "alice", "requested_at": stamp(at(19)), "send_after": stamp(at(19)), "notice": "none"}
+		order["leaf"] = leafv.FromMap(leafv.SecretRenewal, leafv.SecretRenewalFields, order)
+		order["tree"], order["index"] = readings.name, strconv.Itoa(len(readings.leaves))
+		readings.leaves = append(readings.leaves, order["leaf"])
+		emit(order)
+		journalEvent(readings, "secret_renew", "alice", at(19), "done", "", "line_no=2")
+	}
+	if err := b.anchor(readings, t0.Add(30*time.Minute)); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	meta := map[string]any{"file": "codes.csv", "deposit_prefix": leafv.SecretDeposit, "deposit_fields": leafv.SecretDepositFields,
+		"reading_prefix": leafv.SecretReading, "reading_fields": leafv.SecretReadingFields, "journal_prefix": "msn-secret/journal:v1",
+		"journal_public_key": hex.EncodeToString(pub), "journal_key": keySHA,
+		"renewal_prefix": leafv.SecretRenewal, "renewal_fields": leafv.SecretRenewalFields,
+		"campaign_journal_file": "journal-campagne.csv", "campaign_journal_prefix": leafv.CampaignEvent, "campaign_journal_fields": leafv.CampaignEventFields}
+	if generated {
+		meta["moa_group_key"] = groupKey
+		if b.Attestations, err = json.MarshalIndent(map[string]any{"format": "mailstone-notify/fingerprint-attestations/v1", "campaign_id": campaign,
+			"group_key": groupKey, "lines": attested}, "", " "); err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	jsonData, err = json.MarshalIndent(meta, "", "  ")
+	return out.Bytes(), jsonData, journal.Bytes(), []*tree{deposits, readings}, err
 }
 
 // link puts the link leaf to prev at index 0.

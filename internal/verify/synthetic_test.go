@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 	"github.com/mailstone/mailstone-notify-verify/internal/testbundle"
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
@@ -26,6 +27,11 @@ func buildSynthetic(t *testing.T, opts testbundle.Options) *testbundle.Bundle {
 	}
 	if err := tsav.AddAnchors(b.AnchorsPEM); err != nil {
 		t.Fatal(err)
+	}
+	if opts.Generated {
+		if err := moav.AddGroups([]byte(b.GroupKey + " groupe d'essai")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return b
 }
@@ -462,5 +468,28 @@ func TestSyntheticResultFileAndTokenOrder(t *testing.T) {
 	res, _ = w.VerifyBundle(context.Background(), Options{}, nil)
 	if res.OK() || res.Report.TokenOrderOK || !strings.Contains(strings.Join(res.Report.Problems, "\n"), "ordre des horodatages (delivery)") {
 		t.Fatalf("token order not caught: %v", res.Report.Problems)
+	}
+}
+
+// Tokens signed by an authority the verifier does not trust are told apart
+// from invalid ones: the report counts them and names their signer.
+func TestTokensOfAnUnknownAuthority(t *testing.T) {
+	b, err := testbundle.Build(t.TempDir(), testbundle.Options{Lines: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := verifySynthetic(t, b.Dir)
+	rep := res.Report
+	if res.OK() || rep.Tokens == 0 || rep.TokensUntrusted != rep.Tokens || rep.TokensKO != rep.Tokens || len(rep.UntrustedSigners) != 1 {
+		t.Fatalf("tokens %d, failed %d, untrusted %d, signers %v", rep.Tokens, rep.TokensKO, rep.TokensUntrusted, rep.UntrustedSigners)
+	}
+	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "jetons signés par une autorité d'horodatage que l'outil ne reconnaît pas : "+rep.UntrustedSigners[0]) {
+		t.Fatalf("summary:\n%s", s)
+	}
+	if err := tsav.AddAnchors(b.AnchorsPEM); err != nil {
+		t.Fatal(err)
+	}
+	if res = verifySynthetic(t, b.Dir); !res.OK() || res.Report.TokensUntrusted != 0 || len(res.Report.UntrustedSigners) != 0 {
+		t.Fatalf("once trusted: %+v", res.Report.Problems)
 	}
 }

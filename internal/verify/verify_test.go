@@ -208,7 +208,7 @@ func TestOpenRefusesAnUnknownFolder(t *testing.T) {
 	}
 }
 
-func TestFormatRulesListTheFiveLeaves(t *testing.T) {
+func TestFormatRulesListTheLeaves(t *testing.T) {
 	rules, leaves := FormatRules()
 	if rules.Leaf == "" || rules.Tree == "" || rules.Link == "" || rules.Token == "" || rules.Stellar == "" {
 		t.Fatal("a rule is empty")
@@ -220,7 +220,7 @@ func TestFormatRulesListTheFiveLeaves(t *testing.T) {
 			t.Fatalf("leaf format %q incomplete", l.Kind)
 		}
 	}
-	for _, k := range []string{"open", "emission", "delivery", "link", "close"} {
+	for _, k := range []string{"open", "emission", "delivery", "link", "close", "secret_deposit", "secret_reading"} {
 		if !kinds[k] {
 			t.Fatalf("leaf format %q missing", k)
 		}

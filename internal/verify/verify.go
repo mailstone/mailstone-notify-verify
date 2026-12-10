@@ -25,6 +25,7 @@ import (
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
 	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
@@ -77,6 +78,14 @@ type OpenOptions struct {
 	// Messages is the folder of the unzipped messages archive; "" looks in
 	// the deliverable itself.
 	Messages string
+	// Attestations are files of attestations of MOA Network on the
+	// verification fingerprints (codes produced by the network); none looks
+	// for them in the deliverable and beside it.
+	Attestations []string
+	// NamedAttestationsOnly: no file is looked for; only those of
+	// Attestations are read. The desktop application asks for it: there the
+	// operator gives the file, and sees which one was checked.
+	NamedAttestationsOnly bool
 }
 
 // Workspace is an opened deliverable.
@@ -143,6 +152,16 @@ func Open(ctx context.Context, path string, opts OpenOptions) (*Workspace, error
 		w.Close()
 		return nil, fmt.Errorf("%s holds no messages/ folder", opts.Messages)
 	}
+	beside := ""
+	if w.Archive {
+		beside = filepath.Dir(path)
+	}
+	if len(opts.Attestations) > 0 || !opts.NamedAttestationsOnly {
+		if b.Attestations, err = b.FindAttestations(opts.Attestations, beside); err != nil {
+			w.Close()
+			return nil, err
+		}
+	}
 	for _, t := range b.RecordTrees() {
 		b.Trees[t.Name] = t
 	}
@@ -200,6 +219,22 @@ func AddAnchorsFile(path string) error {
 	}
 	if err := tsav.AddAnchors(pemData); err != nil {
 		return fmt.Errorf("--tsa-anchors %s: %w", path, err)
+	}
+	return nil
+}
+
+// AddGroupsFile trusts the keys of groups of a file, in addition to the
+// built-in ones (one key per line, see moav.AddGroups).
+func AddGroupsFile(path string) error {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("--moa-group-keys: %w", err)
+	}
+	if err := moav.AddGroups(data); err != nil {
+		return fmt.Errorf("--moa-group-keys %s: %w", path, err)
 	}
 	return nil
 }

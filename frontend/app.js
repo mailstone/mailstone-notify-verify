@@ -149,11 +149,13 @@ function openSettings() {
         <div class="form-row"><label class="check"><input type="checkbox" id="s-stellar" ${s.stellar ? 'checked' : ''}> <span>${esc(t('settings.stellar'))}</span></label></div>
         <div class="form-row"><label for="s-horizon">${esc(t('settings.horizon'))}</label><input type="url" id="s-horizon" value="${esc(s.horizon || '')}" placeholder="https://horizon.stellar.org"><p class="hint">${esc(t('settings.horizonHint'))}</p></div>
         <div class="form-row"><label for="s-anchors">${esc(t('settings.anchors'))}</label><div class="form-inline"><input type="text" id="s-anchors" value="${esc(s.tsaAnchors || '')}"><button class="btn btn-secondary" id="s-anchors-pick">${esc(t('settings.choose'))}</button></div><p class="hint">${esc(t('settings.anchorsHint'))}</p></div>
+        <div class="form-row"><label for="s-groups">${esc(t('settings.groups'))}</label><div class="form-inline"><input type="text" id="s-groups" value="${esc(s.groupKeys || '')}"><button class="btn btn-secondary" id="s-groups-pick">${esc(t('settings.choose'))}</button></div><p class="hint">${esc(t('settings.groupsHint'))}</p></div>
         <div class="modal-actions"><button class="btn btn-secondary" id="s-cancel">${esc(t('common.cancel'))}</button><button class="btn btn-primary" id="s-save">${esc(t('settings.save'))}</button></div>`);
     $('s-cancel').onclick = closeModal;
     $('s-anchors-pick').onclick = async () => { try { const p = await Go().ChooseFile(t('dialog.pem'), t('filter.pem'), '*.pem'); if (p) $('s-anchors').value = p; } catch (e) { fail(e); } };
+    $('s-groups-pick').onclick = async () => { try { const p = await Go().ChooseFile(t('dialog.groups'), t('filter.groups'), '*.pub;*.txt'); if (p) $('s-groups').value = p; } catch (e) { fail(e); } };
     $('s-save').onclick = async () => {
-        state.settings = { ...state.settings, lang: $('s-lang').value, stellar: $('s-stellar').checked, horizon: $('s-horizon').value.trim(), tsaAnchors: $('s-anchors').value.trim() };
+        state.settings = { ...state.settings, lang: $('s-lang').value, stellar: $('s-stellar').checked, horizon: $('s-horizon').value.trim(), tsaAnchors: $('s-anchors').value.trim(), groupKeys: $('s-groups').value.trim() };
         await saveSettings();
         $('stellar-toggle').checked = state.settings.stellar;
         applyLanguage(state.settings.lang || detectLanguage());
@@ -272,6 +274,14 @@ function compareFingerprint() {
 
 // ----------------------------------------------------------- verification
 
+// The verification run again with the fingerprints of the issuer: the page
+// comes back to their block, where the result shows, not to its top.
+async function verifyFingerprints() {
+    await runVerify();
+    const box = $('attest-more');
+    if (!box.hidden) requestAnimationFrame(() => box.scrollIntoView({ block: 'center' }));
+}
+
 async function runVerify() {
     const o = state.opened;
     if (!o || state.busy) return;
@@ -315,6 +325,14 @@ function checkItem(ok, title, text, adv, extra) {
     return `<li class="${ok === true ? 'ok' : ok === false ? 'ko' : 'neutral'}"><span class="mark">${ok === true ? '✓' : ok === false ? '✗' : '–'}</span><div><div class="check-title">${esc(title)}</div><div class="check-text">${esc(text)}</div>${adv ? `<div class="check-adv advanced-only">${adv}</div>` : ''}${extra || ''}</div></li>`;
 }
 
+// What the reading journal says of the confirmation by SMS, when the campaign asked for one.
+function smsText(c) {
+    const e = c.ByEvent || {};
+    const asked = e.sms_requested || 0, sent = e.sms_sent || 0, confirmed = e.sms_confirmed || 0, refused = (e.sms_refused || 0) + (e.sms_exhausted || 0), failed = e.sms_failed || 0;
+    if (asked + sent + confirmed + refused + failed === 0) return '';
+    return ' ' + t('check.codes.sms', { asked: fmtNum(asked), sent: fmtNum(sent), confirmed: fmtNum(confirmed), refused: fmtNum(refused), failed: fmtNum(failed) });
+}
+
 function renderResult() {
     const r = state.outcome;
     if (!r) return;
@@ -331,10 +349,19 @@ function renderResult() {
     if (rep.OriginalSHA256) items.push(checkItem(null, t('check.original.title'), t('check.original.text'), '', `<div class="mono">${esc(rep.OriginalSHA256)}</div>`));
     const linesText = (rep.LinesKO === 0 ? t('check.lines.ok', { n: fmtNum(rep.Lines) }) : t('check.lines.ko', { ko: fmtNum(rep.LinesKO), n: fmtNum(rep.Lines) })) + (rep.Corrections ? ' ' + t('check.lines.corrections', { n: fmtNum(rep.Corrections) }) : '');
     items.push(checkItem(rep.LinesKO === 0, t('check.lines.title'), linesText));
+    if (rep.Codes) items.push(checkItem(rep.Codes.OK, t('check.codes.title'), rep.Codes.OK ? t('check.codes.ok', { deposits: fmtNum(rep.Codes.Deposits), readings: fmtNum(rep.Codes.Readings), read: fmtNum(rep.Codes.LinksRead) }) + (rep.Codes.Renewals ? ' ' + t('check.codes.renewals', { n: fmtNum(rep.Codes.Renewals) }) : '') + (rep.Codes.Events ? ' ' + t('check.codes.events', { n: fmtNum(rep.Codes.Events) }) : '') + smsText(rep.Codes) : t('check.codes.ko')));
+    if (rep.Codes && rep.Codes.Generated > 0) {
+      const c = rep.Codes;
+      const key = c.GroupKey ? `<div class="mono">${esc(c.GroupKey)}</div>` : '';
+      if (c.GroupKey) {
+        const text = !c.GroupKnown ? t('check.group.unknown') : c.GroupAdded ? t('check.group.added', { name: c.GroupName || '—' }) : t('check.group.builtin', { name: c.GroupName });
+        items.push(checkItem(!c.GroupKnown ? false : c.GroupAdded ? null : true, t('check.group.title'), text + ' ' + t('check.attest.key'), '', key));
+      }
+    }
     if (rep.ResultChecked) items.push(checkItem(rep.ResultOK, t('check.result.title'), rep.ResultOK ? t('check.result.ok', { n: fmtNum(rep.ResultRows) }) : t('check.result.ko')));
     else items.push(checkItem(null, t('check.result.title'), t('check.result.none')));
     items.push(checkItem(rep.TreesKO === 0, t('check.trees.title'), rep.TreesKO === 0 ? t('check.trees.ok', { n: fmtNum(rep.Trees) }) : t('check.trees.ko', { ko: fmtNum(rep.TreesKO), n: fmtNum(rep.Trees) })));
-    items.push(checkItem(rep.TokensKO === 0, t('check.tokens.title'), rep.TokensKO === 0 ? t('check.tokens.ok', { n: fmtNum(rep.Tokens) }) : t('check.tokens.ko', { ko: fmtNum(rep.TokensKO), n: fmtNum(rep.Tokens) })));
+    items.push(checkItem(rep.TokensKO === 0, t('check.tokens.title'), rep.TokensKO === 0 ? t('check.tokens.ok', { n: fmtNum(rep.Tokens) }) : tokensText(rep)));
     if (rep.Tokens > 0) items.push(checkItem(rep.TokenOrderOK, t('check.order.title'), rep.TokenOrderOK ? t('check.order.ok') : t('check.order.ko')));
     if (state.opened && state.opened.summary.Closing) items.push(checkItem(rep.ClosingOK, t('check.closing.title'), rep.ClosingOK ? t('check.closing.ok') : t('check.closing.ko')));
     else items.push(checkItem(null, t('check.closing.title'), t('check.closing.none')));
@@ -344,11 +371,32 @@ function renderResult() {
     } else {
         items.push(checkItem(null, t('check.seal.title'), t('check.seal.none')));
     }
-    if (r.stellar) items.push(checkItem(rep.StellarOK === rep.Stellar, t('check.stellar.title'), rep.StellarOK === rep.Stellar ? t('check.stellar.ok', { n: fmtNum(rep.Stellar) }) : t('check.stellar.ko', { ok: fmtNum(rep.StellarOK), n: fmtNum(rep.Stellar) }), esc(r.horizon || '')));
+    if (r.stellar && !rep.Stellar) items.push(checkItem(null, t('check.stellar.title'), t('check.stellar.none'), esc(r.horizon || '')));
+    else if (r.stellar) items.push(checkItem(rep.StellarOK === rep.Stellar, t('check.stellar.title'), rep.StellarOK === rep.Stellar ? t('check.stellar.ok', { n: fmtNum(rep.Stellar) }) : t('check.stellar.ko', { ok: fmtNum(rep.StellarOK), n: fmtNum(rep.Stellar) }), esc(r.horizon || '')));
     else items.push(checkItem(null, t('check.stellar.title'), t('check.stellar.off')));
     $('checks').innerHTML = items.join('');
+    // The fingerprints of the issuer are not in the archive: their control is apart, below the list, with its own drop zone.
+    const generated = !!(rep.Codes && rep.Codes.Generated > 0);
+    $('attest-more').hidden = !generated;
+    if (generated) {
+        const c = rep.Codes;
+        let line = '';
+        if (c.AttestationsChecked) {
+            const ok = c.Attestations === c.AttestationsOK && c.OK;
+            const text = ok ? t('check.attest.ok', { n: fmtNum(c.AttestationsOK) }) + ' ' + (c.AttestationsMissing ? t('check.attest.missing', { n: fmtNum(c.AttestationsMissing) }) : t('check.attest.all')) : t('check.attest.ko');
+            line = checkItem(ok, t('check.attest.title'), t('check.attest.file', { name: (c.AttestationNames || []).join(', ') }) + ' ' + text);
+        }
+        $('attest-title').textContent = t('attest.title');
+        $('attest-result').innerHTML = line;
+        $('attest-result').hidden = !line;
+        $('attest-drop-title').textContent = t(c.AttestationsChecked ? 'attest.drop.again' : 'attest.drop.title');
+        $('attest-text').textContent = t('attest.more.text', { n: fmtNum(c.Fingerprints) });
+        $('attest-pick').textContent = t('attest.more.pick');
+    }
     const probs = rep.Problems || [];
     $('problems').hidden = !probs.length;
+    $('problems-explained').hidden = !rep.TokensUntrusted;
+    $('problems-explained').textContent = rep.TokensUntrusted ? t('problems.untrusted', { signers: (rep.UntrustedSigners || []).join(', ') }) : '';
     $('problems-list').innerHTML = probs.map((p) => `<li>${esc(p)}</li>`).join('');
     $('save-pv').hidden = false;
     $('goto-lines').hidden = false;
@@ -432,7 +480,7 @@ function renderHits() {
         return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
     };
     tbl.innerHTML = hits.length ? `<thead><tr><th>${esc(t('lines.col.id'))}</th><th>${esc(t('lines.col.recipient'))}</th><th>${esc(t('lines.col.status'))}</th><th>${esc(t('lines.col.match'))}</th></tr></thead><tbody>` +
-        hits.map((h) => `<tr data-id="${esc(h.MsID)}"><td class="mono">${esc(h.MsID)}</td><td>${mark(h.Recipient)}</td><td>${esc(h.Status)}</td><td><span class="muted">${esc(h.Field)}</span> · ${mark(h.Value)}</td></tr>`).join('') + '</tbody>' : '';
+        hits.map((h) => `<tr data-id="${esc(h.MsID)}"><td class="mono">${esc(h.MsID)}</td><td>${mark(h.Recipient)}</td><td>${esc(h.Status)}${h.Link ? ' · ' + esc(t('lines.link.' + h.Link)) : ''}</td><td><span class="muted">${esc(h.Field)}</span> · ${mark(h.Value)}</td></tr>`).join('') + '</tbody>' : '';
     tbl.querySelectorAll('tbody tr').forEach((tr) => { tr.onclick = () => verifyLine(tr.dataset.id); });
 }
 
@@ -452,11 +500,28 @@ async function verifyLine(id) {
     } catch (e) { fail(e, t('journal.a.line')); }
     finally { state.busy = false; }
 }
-function leafKind(title) {
-    const s = (title || '').toLowerCase();
-    if (s.includes('mission')) return 'emission';
-    if (s.includes('corrective')) return 'correction';
-    return 'delivery';
+// leafKind names the fact a verified leaf carries.
+function leafKind(l) {
+    return (l && l.Kind) || 'delivery';
+}
+// The events of the reading journal that turn an attempt down.
+const REFUSALS = ['refused_consumed', 'refused_proof', 'locked', 'refused_expired', 'refused_revoked', 'sms_refused', 'sms_exhausted'];
+function eventLabel(kind) {
+    const key = 'link.event.' + kind;
+    const s = t(key);
+    return s === key ? t('link.event.unknown', { kind }) : s;
+}
+// linkItem says in one block whether the confidential link of the line was
+// read, how many attempts were refused and whether it was renewed.
+function linkItem(link) {
+    const read = link.Reads > 0;
+    const parts = [read ? (link.Reads > 1 ? t('link.read.many', { n: fmtNum(link.Reads), date: fmtDate(link.FirstRead) }) : t('link.read.text', { date: fmtDate(link.FirstRead) })) : t('link.unread.text')];
+    if (link.Refused) parts.push(t('link.refused', { n: fmtNum(link.Refused) }));
+    if (link.Renewals) parts.push(t('link.renewals', { n: fmtNum(link.Renewals) }));
+    if (link.Revoked) parts.push(t('link.revoked'));
+    parts.push(link.OK ? t('link.verified') : t('link.ko'));
+    if (read) parts.push(t('link.limit'));
+    return checkItem(link.OK, read ? t('link.read.title') : t('link.unread.title'), parts.join(' '), `${esc(t('link.journalKey'))} <code>${esc(link.JournalKey || '—')}</code>`);
 }
 function renderLine() {
     const r = state.line;
@@ -471,18 +536,38 @@ function renderLine() {
     else if (!m.Provided) items.push(checkItem(null, t('line.message.title'), t('line.message.notProvided'), `<code>${esc(m.Expected)}</code>`));
     else items.push(checkItem(m.OK, t('line.message.title'), m.OK ? t('line.message.ok', { size: fmtBytes(m.Size) }) : t('line.message.ko') + ' ' + (m.Problems || []).join(' · '), `<code>${esc(m.SHA256)}</code>` + ((m.Pieces || []).length ? '<br>' + m.Pieces.map((p) => esc(p.Name) + ' (' + fmtBytes(p.Size) + ')').join(', ') : '')));
     const stellarAsked = !!(state.settings && state.settings.stellar);
+    let linkShown = false;
     (r.leaves || []).forEach((l, k) => {
-        const kind = leafKind(l.Title);
+        const kind = leafKind(l);
         const f = l.Facts || {};
-        const ok = !!(l.HashOK && l.PathOK && l.TSAOK && (!stellarAsked || !l.Stellar || (l.StellarOK || '').startsWith('confirm')));
-        let text;
-        if (kind === 'emission') text = t('line.emission.text', { date: fmtDate(f.submitted_at) });
+        const ok = !!(l.HashOK && l.PathOK && l.TSAOK && (!l.Journal || l.JournalOK) && (!stellarAsked || !l.Stellar || (l.StellarOK || '').startsWith('confirm')));
+        // The account of the confidential link comes before its facts.
+        if (r.link && !linkShown && !['emission', 'delivery', 'correction'].includes(kind)) {
+            linkShown = true;
+            items.push(linkItem(r.link));
+        }
+        // The message of a renewed link comes before its emission.
+        if (kind === 'renewal_emission' && r.link) {
+            const nm = (r.link.Messages || []).find((x) => x.MsID === f.ms_id);
+            if (nm && nm.Composed) items.push(nm.Provided
+                ? checkItem(nm.OK, t('line.renewal_message.title'), nm.OK ? t('line.message.ok', { size: fmtBytes(nm.Size) }) : t('line.message.ko') + ' ' + (nm.Problems || []).join(' · '), `${esc(nm.MsID)} · <code>${esc(nm.SHA256)}</code>`)
+                : checkItem(null, t('line.renewal_message.title'), t('line.message.notProvided'), `<code>${esc(nm.Expected)}</code>`));
+        }
+        let text, title = t('line.' + kind + '.title');
+        if (kind === 'emission' || kind === 'renewal_emission') text = t('line.emission.text', { date: fmtDate(f.submitted_at) });
         else if (kind === 'correction') text = t('line.correction.text', { status: statusLabel(f.delivery_status), date: fmtDate(f.delivered_at) });
-        else text = t('line.delivery.text', { status: statusLabel(f.delivery_status) + (f.smtp_code ? ' (' + f.smtp_code + ')' : ''), date: fmtDate(f.delivered_at) });
-        if (!ok) text += ' ' + t('line.leaf.ko');
+        else if (kind === 'secret_deposit') text = t('line.secret_deposit.text', { date: fmtDate(f.deposited_at), content: t('link.content.' + f.content), n: f.max_reads, until: fmtDate(f.expires_at) });
+        else if (kind === 'secret_renewal') text = t('line.secret_renewal.text', { n: f.renewal_no, date: fmtDate(f.requested_at) });
+        else if (kind === 'secret_reading') {
+            title = t('line.event.' + (f.event_kind === 'read' ? 'read' : REFUSALS.includes(f.event_kind) ? 'refused' : 'other') + '.title');
+            text = t('line.event.text', { label: eventLabel(f.event_kind), date: fmtDate(f.event_at) });
+            if (l.Journal && !l.JournalOK) text += ' ' + t('line.journal.ko');
+        } else text = t('line.delivery.text', { status: statusLabel(f.delivery_status) + (f.smtp_code ? ' (' + f.smtp_code + ')' : ''), date: fmtDate(f.delivered_at) });
+        if (l.Renewed && kind.startsWith('secret_')) title += ' ' + t('link.renewed');
+        if (!(l.HashOK && l.PathOK && l.TSAOK)) text += ' ' + t('line.leaf.ko');
         const adv = `${esc(t('leaf.tree'))} ${esc(l.Tree)} · ${esc(t('leaf.index'))} ${l.Index} · ${esc(t('leaf.tsa'))} ${esc(l.TSATime || '—')} · ${esc(t('leaf.serial'))} ${esc(l.TSASerial || '—')}`;
         const tree = (l.Nodes || []).length > 1 ? `<details class="tree-details"><summary>${esc(t('tree.show'))}</summary><div class="tree-view" data-leaf="${k}"></div></details>` : '';
-        items.push(checkItem(ok, t('line.' + kind + '.title'), text, adv, tree));
+        items.push(checkItem(ok, title, text, adv, tree));
     });
     $('line-checks').innerHTML = items.join('');
     $('line-checks').querySelectorAll('.tree-view').forEach((el) => { el.innerHTML = drawTree(r.leaves[Number(el.dataset.leaf)]); });
@@ -566,6 +651,7 @@ function renderDossier() {
     const m = d.message || {};
     $('line-dossier').innerHTML = `<dl class="facts">
         <dt>${esc(t('line.message.title'))}</dt><dd><code>${esc(m.hash || '—')}</code>${m.rebuilt ? ` · ${esc(m.source)} · ${esc(fmtBytes(m.size))} <span class="${m.ok ? 'ok' : 'ko'}">${m.ok ? '✓' : '✗'}</span>` : ''}</dd>
+        ${(d.renewalMessages || []).map((x) => `<dt>${esc(t('line.renewal_message.title'))}</dt><dd>${esc(x.msId)} · <code>${esc(x.hash || '—')}</code>${x.rebuilt ? ` · ${esc(x.source)} · ${esc(fmtBytes(x.size))} <span class="${x.ok ? 'ok' : 'ko'}">${x.ok ? '✓' : '✗'}</span>` : ''}</dd>`).join('')}
         ${d.guide ? `<dt>GUIDE-TECHNIQUE.md</dt><dd><a class="link" id="dossier-guide">${esc(t('adv.openGuide'))}</a></dd>` : ''}
     </dl>`;
     const g = $('dossier-guide');
@@ -582,6 +668,7 @@ function renderDossier() {
                 <dt>${esc(t('leaf.root'))}</dt><dd><code>${esc(l.root)}</code> · ${esc(t('leaf.pathN', { n: (l.path || []).length }))} ${ok(l.pathOk)}</dd>
                 ${tok ? `<dt>${esc(t('leaf.tsa'))}</dt><dd>${esc(tok.time || '—')} · ${esc(t('leaf.serial'))} ${esc(tok.serial || '—')} · ${esc(tok.signer || '')} · ${esc(tok.anchor || '')} ${ok(tok.coversRoot && tok.signatureOk && tok.chainOk)}${tok.error ? ` · <span class="ko">${esc(tok.error)}</span>` : ''}</dd>` : ''}
                 ${st ? `<dt>${esc(t('leaf.stellar'))}</dt><dd>${esc(st.network)} · <code>${esc(st.tx)}</code> · ${esc(t('leaf.ledger', { n: st.ledger }))} · memo = ${esc(t('leaf.root')).toLowerCase()}</dd>` : ''}
+                ${l.journal ? `<dt>${esc(t('adv.journal'))}</dt><dd>${esc(t('adv.journal.text', { seq: l.journal.seq, kind: l.journal.kind, at: l.journal.at, hash: l.journal.hash, key: l.journal.keySha256 }))} ${ok(l.journal.ok)}${l.journal.note ? ` · <span class="ko">${esc(l.journal.note)}</span>` : ''}</dd>` : ''}
                 ${l.error ? `<dt>!</dt><dd class="ko">${esc(l.error)}</dd>` : ''}
             </dl>
             ${lk ? `<details><summary>${esc(t('adv.linkLeaf'))}</summary><pre>${esc(lk.preimage)}</pre><div class="mono">${esc(lk.hash)}</div></details>` : ''}
@@ -648,6 +735,18 @@ function renderStats() {
         <div class="tile"><div class="tile-n">${fmtNum(st.total)}</div><div class="tile-l">${esc(t('stats.total'))}</div></div>
         <div class="tile ok"><div class="tile-n">${fmtNum(st.delivered)}</div><div class="tile-l">${esc(t('stats.delivered'))}${esc(pct(st.delivered))}</div></div>
         <div class="tile ${st.notDelivered ? 'ko' : ''}"><div class="tile-n">${fmtNum(st.notDelivered)}</div><div class="tile-l">${esc(t('stats.notDelivered'))}${esc(pct(st.notDelivered))}</div></div>`;
+    // A campaign of confidential codes: who read their link, as verified.
+    const codes = state.outcome && state.outcome.report && state.outcome.report.Codes;
+    if (codes && codes.Recipients) {
+        const of = (n) => ' · ' + (100 * n / codes.Recipients).toFixed(1).replace('.', currentLang === 'fr' ? ',' : '.') + ' %';
+        const unread = codes.Recipients - codes.RecipientsRead;
+        $('stats-tiles').innerHTML += `
+        <div class="tile-break"></div>
+        <div class="tile ok"><div class="tile-n">${fmtNum(codes.RecipientsRead)}</div><div class="tile-l">${esc(t('stats.read'))}${esc(of(codes.RecipientsRead))}</div></div>
+        <div class="tile"><div class="tile-n">${fmtNum(unread)}</div><div class="tile-l">${esc(t('stats.unread'))}${esc(of(unread))}</div></div>
+        <div class="tile"><div class="tile-n">${fmtNum(codes.Refused)}</div><div class="tile-l">${esc(t('stats.refused'))}</div></div>
+        <div class="tile"><div class="tile-n">${fmtNum(codes.RecipientsRenewed)}</div><div class="tile-l">${esc(t('stats.renewed'))}${codes.Revoked ? ' · ' + esc(t('stats.revoked', { n: fmtNum(codes.Revoked) })) : ''}</div></div>`;
+    }
     $('stats-status').innerHTML = `<thead><tr><th>${esc(t('stats.byStatus'))}</th><th>${esc(t('stats.total'))}</th></tr></thead><tbody>` +
         (st.byStatus || []).map((x) => `<tr><td>${esc(x.status || '—')}</td><td>${fmtNum(x.count)}</td></tr>`).join('') + '</tbody>';
     const dom = (st.byDomain || []).slice(0, 12);
@@ -751,7 +850,7 @@ function printSheet(kind) {
     let html = '';
     if (kind === 'line' && state.line) {
         const r = state.line, row = r.row || {};
-        const tech = (r.leaves || []).map((l) => `<tr><td>${esc(t('adv.leaf.' + leafKind(l.Title)))}</td><td class="mono">${esc(short(l.Hash, 24))}</td><td>${esc(l.Tree)} · ${l.Index}</td><td class="mono">${esc(short(l.Root, 24))}</td><td>${esc(l.TSATime || '—')}<br>${esc(l.TSASerial || '')}</td></tr>`).join('');
+        const tech = (r.leaves || []).map((l) => `<tr><td>${esc(t('adv.leaf.' + leafKind(l)))}</td><td class="mono">${esc(short(l.Hash, 24))}</td><td>${esc(l.Tree)} · ${l.Index}</td><td class="mono">${esc(short(l.Root, 24))}</td><td>${esc(l.TSATime || '—')}<br>${esc(l.TSASerial || '')}</td></tr>`).join('');
         html = printHeader(t('print.title.line')) + `<h2>${esc(r.msId)}${row.recipient_email ? ' · ' + esc(row.recipient_email) : ''}</h2>` + printClone('line-verdict') + printClone('line-checks') +
             `<h2>${esc(t('print.technical'))}</h2><table class="print-tech"><thead><tr><th>${esc(t('common.leaf'))}</th><th>${esc(t('leaf.hash'))}</th><th>${esc(t('leaf.tree'))} · ${esc(t('leaf.index'))}</th><th>${esc(t('leaf.root'))}</th><th>${esc(t('leaf.tsa'))}</th></tr></thead><tbody>${tech}</tbody></table>`;
     } else if (state.outcome || state.synth) {
@@ -841,6 +940,7 @@ async function loadTimeline() {
         if (it.stage === 'open') label = t('timeline.open');
         else if (it.stage === 'close') label = t('timeline.close');
         else if (it.stage === 'emission') label = t('timeline.emission', { seq: it.seq, n: fmtNum(it.messages) });
+        else if (it.stage === 'secret') label = t('timeline.secret', { seq: it.seq, n: fmtNum(it.messages) });
         else label = t('timeline.delivery', { seq: it.seq, n: fmtNum(it.messages) });
         return `<li class="${esc(it.stage)}"><span class="tl-time">${esc(fmtDate(it.time))}</span><span class="tl-utc advanced-only" style="display:inline">${document.body.classList.contains('advanced') ? esc(fmtUTC(it.time)) : ''}</span><div class="tl-label">${esc(label)}</div>
             <div class="tl-adv advanced-only">${esc(it.name)} · ${esc(t('common.root'))} <code>${esc(short(it.root, 24))}</code> · ${esc(it.tsa)} ${esc(it.serial)}${it.stellar ? ` · <a data-tx="${esc(it.stellar)}" data-i="${i}">${esc(t('timeline.explorer'))}</a>` : ''}</div></li>`;
@@ -908,6 +1008,7 @@ async function init() {
     $('open-proof').onclick = pickArchive;
     $('fingerprint-input').oninput = compareFingerprint;
     $('verify-btn').onclick = runVerify;
+    $('attest-pick').onclick = async () => { try { if (await Go().ChooseAttestations(t('dialog.attest'), t('filter.attest'))) await verifyFingerprints(); } catch (e) { fail(e); } };
     $('stellar-toggle').onchange = async () => { state.settings.stellar = $('stellar-toggle').checked; await saveSettings(); };
     $('save-pv').onclick = savePV;
     $('goto-lines').onclick = () => showView('lines');
@@ -939,16 +1040,32 @@ async function init() {
                 for (const p of paths) { try { await hashInto(p); } catch (e) { fail(e, t('checksum.title')); } }
                 return;
             }
+            // The fingerprints of the issuer (their CSV, or the file of attestations) dropped on an open proof archive are checked with it.
+            if (/\.(json|csv)$/i.test(paths[0]) && state.opened && state.opened.kind === 'preuve') {
+                try { if (await Go().UseAttestations(paths[0])) await verifyFingerprints(); } catch (e) { fail(e); }
+                return;
+            }
             openPath(paths[0]);
         });
         window.runtime.EventsOn('log', (m) => { logLines.push(m); const el = $('verify-log'); el.textContent = logLines.slice(-400).join('\n'); el.scrollTop = el.scrollHeight; if (document.body.classList.contains('advanced')) el.hidden = false; });
     }
     const dz = $('dropzone');
-    ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
-    ['dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || !e.relatedTarget) dz.classList.remove('over'); }));
+    const az = $('attest-drop');
+    ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); az.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || !e.relatedTarget) { dz.classList.remove('over'); az.classList.remove('over'); } }));
 
     document.body.classList.remove('booting');
     if (state.info && state.info.startupPath) openPath(state.info.startupPath);
 }
 
 document.addEventListener('DOMContentLoaded', init);
+
+// tokensText says why tokens fail: an authority the tool does not recognise is
+// told apart from a token that is invalid or covers another root.
+function tokensText(rep) {
+    const untrusted = rep.TokensUntrusted || 0, other = rep.TokensKO - untrusted;
+    const parts = [];
+    if (untrusted) parts.push(t('check.tokens.untrusted', { ko: fmtNum(untrusted), n: fmtNum(rep.Tokens), signers: (rep.UntrustedSigners || []).join(', ') }));
+    if (other) parts.push(t('check.tokens.ko', { ko: fmtNum(other), n: fmtNum(rep.Tokens) }));
+    return parts.join(' ');
+}

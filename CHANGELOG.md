@@ -4,6 +4,84 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+### Ajouté
+
+- **Campagnes de codes et de documents confidentiels** : quand l'archive contient `codes.csv` et `codes.json`,
+  l'outil vérifie aussi la preuve de ces secrets. Un dépôt dit ce que porte son lien (`content` : un code, un
+  document, ou les deux), l'empreinte du document remis (`document_sha256`, à comparer au fichier que
+  l'émetteur détient) et la taille du chiffré (`sealed_size`). Chaque dépôt (`mailstone-notify/secret-deposit/v1`) et chaque événement de lecture
+  (`mailstone-notify/secret-reading/v1`) est recalculé et retrouvé à sa place dans son arbre (étape `secret`,
+  chaînée, horodatée et ancrée comme les autres). Le dépôt est rapproché du message de sa ligne ; l'événement de
+  lecture, de son dépôt. L'empreinte de chaque événement du journal des lectures est recalculée
+  (`msn-secret/journal:v1`) et sa signature Ed25519 vérifiée avec la clé publiée dans `codes.json` ; deux
+  événements consécutifs doivent se chaîner ; aucun lien n'est lu plus de fois qu'autorisé ni après son
+  échéance ; chaque ligne émise a son dépôt. Le résumé, l'application et le procès-verbal comptent les dépôts,
+  les événements par nature et les liens lus, et donnent l'empreinte de la clé du journal. Un dossier sans
+  codes se vérifie comme avant.
+- **Empreintes reçues par l'émetteur** (codes créés par le réseau) : contrôle facultatif, à part de la liste des
+  contrôles de l'archive. L'application ne cherche plus de fichier à côté de l'archive : l'émetteur dépose dans
+  la fenêtre, ou choisit, le fichier d'empreintes (CSV) récupéré dans son espace client, ou le fichier des
+  attestations (JSON). Le CSV porte désormais, en fin de ligne, le lien et la signature du groupe (`link_id`,
+  `attestation`) : il se vérifie tel quel. Le résultat nomme le fichier contrôlé ; le procès-verbal donne son
+  nom et son empreinte SHA-256. En ligne de commande, `--attestations` accepte les deux formes, et la recherche
+  à côté de l'archive demeure.
+- **Confirmation par SMS** : le résultat et le procès-verbal comptent les codes de confirmation demandés, remis
+  à l'opérateur, saisis et reconnus, refusés, et les envois échoués, d'après le journal des lectures.
+
+- **Liens renouvelés** : l'ordre de chaque renouvellement (`mailstone-notify/secret-renewal/v1`, ligne `renewal` de
+  `codes.csv`) est recalculé et retrouvé dans son arbre ; il doit désigner un lien déposé pour le message qu'il
+  nomme, puis la feuille de dépôt du nouveau lien, et les renouvellements d'une même ligne doivent se suivre. Le
+  message qui porte le nouveau lien est prouvé par `preuve-renouvellements.csv`, vérifié comme `preuve.csv`
+  (feuilles, arbres, message reconstitué). Les lignes de `resultat.csv` restent celles du fichier d'entrée.
+- **Preuve de lecture par destinataire** : la vérification d'une ligne d'une campagne de codes ou de documents
+  confidentiels (onglet « Destinataires », commande `line`) porte désormais aussi sur son lien. Elle dit si le
+  contenu a été remis au destinataire et quand, combien de tentatives ont été refusées, si le lien a été révoqué
+  ou renouvelé, puis vérifie un à un, dans l'ordre du temps, le dépôt, chaque événement du journal des lectures
+  (feuille recalculée, place dans son arbre, jeton, empreinte et signature Ed25519 de l'événement), l'ordre de
+  chaque renouvellement, le message et le dépôt du nouveau lien. Le document de preuve de la ligne s'intitule alors
+  « Preuve d'envoi, d'acheminement et de lecture » et porte ce compte rendu ; le dossier technique donne chaque
+  feuille et l'événement du journal qui la fonde. Le message qui a porté un nouveau lien est reconstitué et comparé
+  à son empreinte, comme celui de la ligne. Dans la recherche d'un destinataire, le statut dit aussi « lu » ou
+  « non lu ». Le résultat de la vérification d'une archive compte, par destinataire, ceux qui ont lu leur lien et
+  ceux qui ne l'ont pas lu, les tentatives refusées, les liens renouvelés et révoqués : tuiles sous « Résultat par
+  destinataire », ligne du résumé et ligne du procès-verbal. Une ligne d'une campagne sans codes se vérifie comme avant.
+- **Attestations de MOA Network** : pour un code créé par le réseau à l'ouverture du lien, la feuille de dépôt porte
+  désormais l'identité que le réseau signe (`identity`) et `codes.json` la clé publique du groupe (`moa_group_key`).
+  Quand l'émetteur fournit le fichier des attestations qu'il enregistre depuis son espace client
+  (`mailstone-notify/fingerprint-attestations/v1`, placé dans le dossier, à côté de l'archive, ou désigné par
+  `--attestations`), l'outil vérifie pour chaque empreinte de vérification la signature du groupe (BLS12-381), que
+  l'identité est celle du dépôt du lien, donc d'un lien déposé et horodaté avant son ouverture, et que le journal
+  des lectures porte bien le dépôt d'une empreinte pour ce lien. Aucune clé n'est nécessaire. Une empreinte modifiée,
+  attribuée à un autre lien ou signée pour une autre identité fait échouer la vérification. Un fichier partiel est
+  accepté : le résumé compte les empreintes déposées qu'il ne couvre pas. Sans fichier, le résumé dit que les
+  attestations n'ont pas été contrôlées.
+- **Clé du groupe reconnue par l'outil** : la clé qui signe les attestations (`moa_group_key`) doit être celle d'un
+  groupe de MOA Network intégré à l'outil. Une archive dont les codes sont signés par un autre groupe est déclarée
+  non conforme, même si chaque signature est valide : rien ne montre que le réseau a créé ces codes. Pour un groupe
+  d'essai, `--moa-group-keys fichier` (ou le réglage « Clés de groupe supplémentaires » de l'application) ajoute
+  des clés, une par ligne en hexadécimal, suivie d'un nom si l'on veut ; le résumé, l'application et le
+  procès-verbal disent alors que la clé a été ajoutée par l'opérateur et donnent son empreinte SHA-256.
+- **Autorité d'horodatage non reconnue** : quand la signature d'un jeton est valide mais que son signataire ne
+  relève pas d'une autorité reconnue par l'outil, le résumé, l'application et le procès-verbal le disent et nomment
+  le signataire, au lieu de compter le jeton parmi les jetons invalides sans autre précision. L'application explique
+  au-dessus des écarts ce que cela signifie et où ajouter le certificat d'une autorité d'essai.
+- **Journal de campagne** : chaque événement de `journal-campagne.csv` (`mailstone-notify/campaign-event/v1`) est
+  recalculé et retrouvé dans son arbre ; les événements doivent se chaîner, numérotés sans trou, chacun portant la
+  feuille du précédent. Un événement retiré, ajouté, déplacé ou modifié fait échouer la vérification. Une campagne
+  sans code ni document confidentiel a désormais son journal elle aussi : ses événements sont dans des arbres
+  d'étape `journal`, vérifiés de la même façon, et le résumé comme le procès-verbal en donnent le compte. Une archive
+  qui porte un tel journal ne se vérifie qu'à partir de cette version.
+
+### Modifié
+
+- **Procès-verbal, tableau des résultats** : les contrôles sont rangés par famille (messages et destinataires,
+  codes confidentiels, MOA Network, scellement et horodatage), chacun avec une marque (vérifié, en échec, non
+  contrôlé), un nom court, sa méthode en petit et ses détails sur toute la largeur. Les chiffres sont inchangés.
+- **Clé de groupe non reconnue** : l'écart est porté par la seule ligne « Groupe qui a créé les codes » ; la
+  ligne des codes confidentiels reste conforme quand dépôts, lectures et journal se vérifient.
+- **Archive sans ancrage Stellar** : le résultat dit qu'aucune transaction n'est portée par l'archive, au lieu
+  de « 0 transactions confirmées ».
+
 ### Sécurité
 
 - Dépendances montées pour solder les avis de sécurité ouverts sur le dépôt : Wails 2.13.0 (et, par lui, Echo

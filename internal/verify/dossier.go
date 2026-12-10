@@ -31,12 +31,12 @@ type Rules struct {
 	Stellar string `json:"stellar"`
 }
 
-// FormatRules returns the rules and the five leaf formats.
+// FormatRules returns the rules and the leaf formats.
 func FormatRules() (Rules, []LeafFormat) {
 	r := Rules{
 		Leaf:    "Une feuille est le SHA-256 (hexadécimal) d'un texte UTF-8 : le préfixe, puis les champs dans l'ordre, séparés par un saut de ligne (LF), sans saut de ligne final.",
 		Tree:    "Les feuilles d'un arbre sont rangées par index ; chaque nœud est le SHA-256 des 32 octets du nœud gauche suivis des 32 octets du nœud droit ; un nœud sans voisin est apparié à lui-même ; la racine d'un arbre d'une seule feuille est cette feuille.",
-		Link:    "À l'index 0 de chaque arbre d'émission ou d'acheminement se trouve la feuille de lien : préfixe mailstone-notify/link/v1 et les champs prev_tree_seq, prev_root, prev_tsa_sha256 (SHA-256 du fichier .tsr de l'arbre précédent).",
+		Link:    "À l'index 0 de chaque arbre d'émission, d'acheminement ou des codes se trouve la feuille de lien : préfixe mailstone-notify/link/v1 et les champs prev_tree_seq, prev_root, prev_tsa_sha256 (SHA-256 du fichier .tsr de l'arbre précédent).",
 		Token:   "Le jeton RFC 3161 de l'arbre horodate sa racine : l'empreinte signée (messageImprint) est la racine, octets bruts ; la signature CMS et la chaîne de certificats se vérifient jusqu'à une autorité reconnue.",
 		Stellar: "La transaction Stellar de l'arbre porte la racine en mémo (MEMO_HASH, 32 octets) ; elle se lit sur tout serveur Horizon ou explorateur public.",
 	}
@@ -46,6 +46,8 @@ func FormatRules() (Rules, []LeafFormat) {
 		{Kind: "emission", Prefix: leafv.Emission, Fields: leafv.EmissionFields},
 		{Kind: "delivery", Prefix: leafv.Delivery, Fields: leafv.DeliveryFields},
 		{Kind: "link", Prefix: leafv.Link, Fields: leafv.LinkFields},
+		{Kind: "secret_deposit", Prefix: leafv.SecretDeposit, Fields: leafv.SecretDepositFields},
+		{Kind: "secret_reading", Prefix: leafv.SecretReading, Fields: leafv.SecretReadingFields},
 		{Kind: "close", Prefix: leafv.Close, Fields: leafv.CloseFields},
 	}
 }
@@ -127,7 +129,7 @@ type VerifierNode struct {
 
 // LeafDossier is one leaf of the line, with its tree, token and anchor.
 type LeafDossier struct {
-	Kind           string            `json:"kind"` // open, emission, delivery, correction
+	Kind           string            `json:"kind"` // open, emission, delivery, correction, secret_deposit, secret_reading, secret_renewal, renewal_emission, renewal_delivery
 	Prefix         string            `json:"prefix"`
 	Fields         []string          `json:"fields"`
 	Values         []string          `json:"values"`
@@ -149,11 +151,28 @@ type LeafDossier struct {
 	Token          *TokenDossier     `json:"token,omitempty"`
 	Stellar        *StellarDossier   `json:"stellar,omitempty"`
 	Verifier       *VerifierBlock    `json:"verifier,omitempty"`
+	Journal        *JournalDossier   `json:"journal,omitempty"`
 	Error          string            `json:"error,omitempty"`
+}
+
+// JournalDossier is the event of the reading journal behind a reading leaf:
+// what its fingerprint is recomputed from, its signature and the key.
+type JournalDossier struct {
+	Seq       string `json:"seq"`
+	At        string `json:"at"`
+	Kind      string `json:"kind"`
+	Link      string `json:"link"`
+	Prev      string `json:"prev"`
+	Hash      string `json:"hash"`
+	Signature string `json:"signature"`
+	KeySHA256 string `json:"keySha256"`
+	OK        bool   `json:"ok"`
+	Note      string `json:"note,omitempty"`
 }
 
 // MessageDossier is the message of the line.
 type MessageDossier struct {
+	MsID    string          `json:"msId,omitempty"` // of the message of a renewed link
 	Hash    string          `json:"hash"`
 	Source  string          `json:"source,omitempty"`
 	Rebuilt bool            `json:"rebuilt"`
@@ -172,9 +191,11 @@ type LineDossier struct {
 	MsID        string         `json:"msId"`
 	Recipient   string         `json:"recipient"`
 	Message     MessageDossier `json:"message"`
-	Leaves      []LeafDossier  `json:"leaves"`
-	Guide       string         `json:"guide,omitempty"`
-	Rules       Rules          `json:"rules"`
+	// RenewalMessages are the messages that carried a renewed link.
+	RenewalMessages []MessageDossier `json:"renewalMessages,omitempty"`
+	Leaves          []LeafDossier    `json:"leaves"`
+	Guide           string           `json:"guide,omitempty"`
+	Rules           Rules            `json:"rules"`
 }
 
 // LineDossier assembles the technical dossier of a line.
@@ -198,20 +219,28 @@ func (w *Workspace) LineDossier(ctx context.Context, msID string) (*LineDossier,
 	if target == nil {
 		return nil, fmt.Errorf("line %s: %w", msID, ErrLineNotFound)
 	}
+	// The trees also hold the leaves that preuve.csv does not carry.
+	if err := b.PlaceExtras(); err != nil {
+		return nil, err
+	}
 	rules, _ := FormatRules()
 	d := &LineDossier{Tool: Tool, Version: Version, GeneratedAt: time.Now(), Bundle: w.Path, Campaign: b.CampaignID(), MsID: msID,
 		Recipient: target["recipient_email"], Rules: rules, Message: MessageDossier{Hash: target["message_hash"]}}
 	if fsx.Exists(w.FS, "GUIDE-TECHNIQUE.md") {
 		d.Guide = "GUIDE-TECHNIQUE.md"
 	}
-	if b.Messages != nil && target["message_hash"] != "" {
-		if m, err := b.Message(target); err == nil {
-			d.Message.Rebuilt, d.Message.Source, d.Message.Size, d.Message.OK = true, m.Source, len(m.Raw), m.OK() && m.SHA256 == target["message_hash"]
+	rebuild := func(md *MessageDossier, row bundle.Row) {
+		if b.Messages == nil || row["message_hash"] == "" {
+			return
+		}
+		if m, err := b.Message(row); err == nil {
+			md.Rebuilt, md.Source, md.Size, md.OK = true, m.Source, len(m.Raw), m.OK() && m.SHA256 == row["message_hash"]
 			for _, p := range m.Info.Pieces {
-				d.Message.Pieces = append(d.Message.Pieces, pdfv.PieceRow{Name: p.Name, Size: p.Size, SHA256: p.SHA256, Inline: p.Inline})
+				md.Pieces = append(md.Pieces, pdfv.PieceRow{Name: p.Name, Size: p.Size, SHA256: p.SHA256, Inline: p.Inline})
 			}
 		}
 	}
+	rebuild(&d.Message, target)
 	if b.Opening != nil {
 		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "open", b.Opening.Prefix, b.Opening.Fields, b.Opening.Facts, b.Opening.LeafHash, b.Opening.Tree.Name, "0"))
 	}
@@ -228,6 +257,37 @@ func (w *Workspace) LineDossier(ctx context.Context, msID string) (*LineDossier,
 		m["delivery_status"], m["smtp_code"], m["smtp_response"], m["delivered_at"], m["try_count"], m["provider_event_id"] =
 			target["correction_status"], target["correction_smtp_code"], target["correction_smtp_response"], target["correction_delivered_at"], target["correction_try_count"], target["correction_event_id"]
 		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "correction", leafv.Delivery, leafv.DeliveryFields, m, target["correction_leaf"], target["correction_tree"], target["correction_index"]))
+	}
+	// The confidential link of the line: its deposit, the events of the
+	// reading journal, its renewals, in the order of codes.csv.
+	lc, err := b.CodesOfLine(msID)
+	if err != nil {
+		return nil, err
+	}
+	if lc != nil {
+		for _, f := range lc.Facts {
+			row := f.Row
+			switch f.Kind {
+			case "deposit":
+				d.Leaves = append(d.Leaves, w.leafDossier(ctx, row["ms_id"], "secret_deposit", leafv.SecretDeposit, leafv.SecretDepositFields, row, row["leaf"], row["tree"], row["index"]))
+			case "renewal":
+				d.Leaves = append(d.Leaves, w.leafDossier(ctx, row["ms_id"], "secret_renewal", leafv.SecretRenewal, leafv.SecretRenewalFields, row, row["leaf"], row["tree"], row["index"]))
+			case "reading":
+				l := w.leafDossier(ctx, row["ms_id"], "secret_reading", leafv.SecretReading, leafv.SecretReadingFields, row, row["leaf"], row["tree"], row["index"])
+				l.Journal = &JournalDossier{Seq: row["journal_seq"], At: row["event_at"], Kind: row["event_kind"], Link: row["link_id"], Prev: row["journal_prev"],
+					Hash: row["journal_event_hash"], Signature: row["journal_sig"], KeySHA256: lc.JournalKey, OK: f.JournalOK, Note: f.JournalNote}
+				d.Leaves = append(d.Leaves, l)
+			}
+		}
+		for _, row := range lc.Messages {
+			md := MessageDossier{MsID: row["ms_id"], Hash: row["message_hash"]}
+			rebuild(&md, row)
+			d.RenewalMessages = append(d.RenewalMessages, md)
+			d.Leaves = append(d.Leaves, w.leafDossier(ctx, row["ms_id"], "renewal_emission", leafv.Emission, leafv.EmissionFields, row, row["emission_leaf"], row["emission_tree"], row["emission_index"]))
+			if row["delivery_leaf"] != "" {
+				d.Leaves = append(d.Leaves, w.leafDossier(ctx, row["ms_id"], "renewal_delivery", leafv.Delivery, leafv.DeliveryFields, row, row["delivery_leaf"], row["delivery_tree"], row["delivery_index"]))
+			}
+		}
 	}
 	return d, nil
 }
@@ -255,7 +315,7 @@ func (w *Workspace) leafDossier(ctx context.Context, msID, kind, prefix string, 
 	l.Path, _ = merklev.Path(all, l.Index)
 	l.Nodes, _ = merklev.Nodes(all, l.Index)
 	l.PathOK = l.RootRecomputed == t.Root && merklev.Verify(hash, l.Path, t.Root)
-	if t.Stage == "emission" || t.Stage == "delivery" {
+	if t.Stage != "open" && t.Stage != "close" {
 		prev := b.Trees[t.PrevTree]
 		seq := 0
 		if prev != nil {

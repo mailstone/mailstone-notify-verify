@@ -15,6 +15,7 @@ type Settings struct {
 	Stellar    bool   `json:"stellar"`    // query Horizon during a verification
 	Horizon    string `json:"horizon"`    // "" picks the network named in trees.csv
 	TSAAnchors string `json:"tsaAnchors"` // PEM of additional timestamping authorities
+	GroupKeys  string `json:"groupKeys"`  // public keys of additional groups (a test group)
 }
 
 func settingsPath(dir string) string { return filepath.Join(dir, "config.json") }
