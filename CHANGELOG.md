@@ -32,8 +32,13 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   des lectures porte bien le dépôt d'une empreinte pour ce lien. Aucune clé n'est nécessaire. Une empreinte modifiée,
   attribuée à un autre lien ou signée pour une autre identité fait échouer la vérification. Un fichier partiel est
   accepté : le résumé compte les empreintes déposées qu'il ne couvre pas. Sans fichier, le résumé dit que les
-  attestations n'ont pas été contrôlées. Le résumé et l'application donnent l'empreinte SHA-256 de la clé du groupe,
-  à comparer à celle que publie le réseau.
+  attestations n'ont pas été contrôlées.
+- **Clé du groupe reconnue par l'outil** : la clé qui signe les attestations (`moa_group_key`) doit être celle d'un
+  groupe de MOA Network intégré à l'outil. Une archive dont les codes sont signés par un autre groupe est déclarée
+  non conforme, même si chaque signature est valide : rien ne montre que le réseau a créé ces codes. Pour un groupe
+  d'essai, `--moa-group-keys fichier` (ou le réglage « Clés de groupe supplémentaires » de l'application) ajoute
+  des clés, une par ligne en hexadécimal, suivie d'un nom si l'on veut ; le résumé, l'application et le
+  procès-verbal disent alors que la clé a été ajoutée par l'opérateur et donnent son empreinte SHA-256.
 - **Journal de campagne** : chaque événement de `journal-campagne.csv` (`mailstone-notify/campaign-event/v1`) est
   recalculé et retrouvé dans son arbre ; les événements doivent se chaîner, numérotés sans trou, chacun portant la
   feuille du précédent. Un événement retiré, ajouté, déplacé ou modifié fait échouer la vérification. Une campagne

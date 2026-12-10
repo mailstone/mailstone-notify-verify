@@ -149,11 +149,13 @@ function openSettings() {
         <div class="form-row"><label class="check"><input type="checkbox" id="s-stellar" ${s.stellar ? 'checked' : ''}> <span>${esc(t('settings.stellar'))}</span></label></div>
         <div class="form-row"><label for="s-horizon">${esc(t('settings.horizon'))}</label><input type="url" id="s-horizon" value="${esc(s.horizon || '')}" placeholder="https://horizon.stellar.org"><p class="hint">${esc(t('settings.horizonHint'))}</p></div>
         <div class="form-row"><label for="s-anchors">${esc(t('settings.anchors'))}</label><div class="form-inline"><input type="text" id="s-anchors" value="${esc(s.tsaAnchors || '')}"><button class="btn btn-secondary" id="s-anchors-pick">${esc(t('settings.choose'))}</button></div><p class="hint">${esc(t('settings.anchorsHint'))}</p></div>
+        <div class="form-row"><label for="s-groups">${esc(t('settings.groups'))}</label><div class="form-inline"><input type="text" id="s-groups" value="${esc(s.groupKeys || '')}"><button class="btn btn-secondary" id="s-groups-pick">${esc(t('settings.choose'))}</button></div><p class="hint">${esc(t('settings.groupsHint'))}</p></div>
         <div class="modal-actions"><button class="btn btn-secondary" id="s-cancel">${esc(t('common.cancel'))}</button><button class="btn btn-primary" id="s-save">${esc(t('settings.save'))}</button></div>`);
     $('s-cancel').onclick = closeModal;
     $('s-anchors-pick').onclick = async () => { try { const p = await Go().ChooseFile(t('dialog.pem'), t('filter.pem'), '*.pem'); if (p) $('s-anchors').value = p; } catch (e) { fail(e); } };
+    $('s-groups-pick').onclick = async () => { try { const p = await Go().ChooseFile(t('dialog.groups'), t('filter.groups'), '*.pub;*.txt'); if (p) $('s-groups').value = p; } catch (e) { fail(e); } };
     $('s-save').onclick = async () => {
-        state.settings = { ...state.settings, lang: $('s-lang').value, stellar: $('s-stellar').checked, horizon: $('s-horizon').value.trim(), tsaAnchors: $('s-anchors').value.trim() };
+        state.settings = { ...state.settings, lang: $('s-lang').value, stellar: $('s-stellar').checked, horizon: $('s-horizon').value.trim(), tsaAnchors: $('s-anchors').value.trim(), groupKeys: $('s-groups').value.trim() };
         await saveSettings();
         $('stellar-toggle').checked = state.settings.stellar;
         applyLanguage(state.settings.lang || detectLanguage());
@@ -335,11 +337,15 @@ function renderResult() {
     if (rep.Codes && rep.Codes.Generated > 0) {
       const c = rep.Codes;
       const key = c.GroupKey ? `<div class="mono">${esc(c.GroupKey)}</div>` : '';
-      if (!c.AttestationsChecked) items.push(checkItem(null, t('check.attest.title'), t('check.attest.none', { n: fmtNum(c.Fingerprints) }), '', key));
+      if (c.GroupKey) {
+        const text = !c.GroupKnown ? t('check.group.unknown') : c.GroupAdded ? t('check.group.added', { name: c.GroupName || '—' }) : t('check.group.builtin', { name: c.GroupName });
+        items.push(checkItem(!c.GroupKnown ? false : c.GroupAdded ? null : true, t('check.group.title'), text + ' ' + t('check.attest.key'), '', key));
+      }
+      if (!c.AttestationsChecked) items.push(checkItem(null, t('check.attest.title'), t('check.attest.none', { n: fmtNum(c.Fingerprints) })));
       else {
         const ok = c.Attestations === c.AttestationsOK && c.OK;
         const text = ok ? t('check.attest.ok', { n: fmtNum(c.AttestationsOK) }) + ' ' + (c.AttestationsMissing ? t('check.attest.missing', { n: fmtNum(c.AttestationsMissing) }) : t('check.attest.all')) : t('check.attest.ko');
-        items.push(checkItem(ok, t('check.attest.title'), text + (key ? ' ' + t('check.attest.key') : ''), '', key));
+        items.push(checkItem(ok, t('check.attest.title'), text));
       }
     }
     if (rep.ResultChecked) items.push(checkItem(rep.ResultOK, t('check.result.title'), rep.ResultOK ? t('check.result.ok', { n: fmtNum(rep.ResultRows) }) : t('check.result.ko')));

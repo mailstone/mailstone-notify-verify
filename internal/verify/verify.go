@@ -25,6 +25,7 @@ import (
 
 	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
 	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 	"github.com/mailstone/mailstone-notify-verify/internal/pdfv"
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
@@ -212,6 +213,22 @@ func AddAnchorsFile(path string) error {
 	}
 	if err := tsav.AddAnchors(pemData); err != nil {
 		return fmt.Errorf("--tsa-anchors %s: %w", path, err)
+	}
+	return nil
+}
+
+// AddGroupsFile trusts the keys of groups of a file, in addition to the
+// built-in ones (one key per line, see moav.AddGroups).
+func AddGroupsFile(path string) error {
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("--moa-group-keys: %w", err)
+	}
+	if err := moav.AddGroups(data); err != nil {
+		return fmt.Errorf("--moa-group-keys %s: %w", path, err)
 	}
 	return nil
 }

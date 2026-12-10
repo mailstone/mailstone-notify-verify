@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 	"github.com/mailstone/mailstone-notify-verify/internal/testbundle"
+	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
 
 // A campaign of confidential codes: every deposit and every reading event is
@@ -77,7 +79,7 @@ func TestAttestationsOfTheNetwork(t *testing.T) {
 		t.Fatalf("without the file: %+v %v", c, res.Report.Problems)
 	}
 	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "attestations du réseau : non contrôlées (2 empreintes de vérification déposées") ||
-		!strings.Contains(s, "clé du groupe MOA Network (SHA-256) : "+c.GroupKey) {
+		!strings.Contains(s, "groupe : clé ajoutée par l'opérateur (groupe d'essai), non intégrée à l'outil (SHA-256 de la clé : "+c.GroupKey+")") {
 		t.Fatalf("summary without the file:\n%s", s)
 	}
 
@@ -536,5 +538,51 @@ func TestCampaignJournalWithoutCodes(t *testing.T) {
 	probs := strings.Join(res.Report.Problems, "\n")
 	if res.OK() || !strings.Contains(probs, "does not chain to the event before it") || !strings.Contains(probs, "journal-1") {
 		t.Fatalf("an event removed from the journal was accepted:\n%s", probs)
+	}
+}
+
+// The key of the group must be one the verifier trusts: built in, or given
+// by the operator. An archive whose codes another group signed is refused,
+// however valid the signatures are.
+func TestGroupOfTheNetwork(t *testing.T) {
+	// A group nobody told the verifier about.
+	b, err := testbundle.Build(t.TempDir(), testbundle.Options{Lines: 3, Codes: true, Generated: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tsav.AddAnchors(b.AnchorsPEM); err != nil {
+		t.Fatal(err)
+	}
+	res := verifySynthetic(t, b.Dir)
+	c := res.Report.Codes
+	if res.OK() || c.GroupKnown || !strings.Contains(strings.Join(res.Report.Problems, "\n"), "is not one of MOA Network that this verifier knows") {
+		t.Fatalf("unknown group accepted: %+v %v", c, res.Report.Problems)
+	}
+	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "groupe : clé NON RECONNUE") {
+		t.Fatalf("summary of an unknown group:\n%s", s)
+	}
+
+	// The same key, built in the tool.
+	moav.SetGroups(moav.Group{Name: "production", Key: strings.ToUpper(b.GroupKey)})
+	t.Cleanup(func() { moav.SetGroups() })
+	res = verifySynthetic(t, b.Dir)
+	c = res.Report.Codes
+	if !res.OK() || !c.GroupKnown || c.GroupAdded || c.GroupName != "production" {
+		t.Fatalf("built-in group: %+v %v", c, res.Report.Problems)
+	}
+	if s := strings.Join(res.Summary, "\n"); !strings.Contains(s, "groupe MOA Network : production, clé intégrée à l'outil (SHA-256 de la clé : "+c.GroupKey+")") {
+		t.Fatalf("summary of a built-in group:\n%s", s)
+	}
+	// Given again by the operator, it stays built in.
+	if err := moav.AddGroups([]byte("# essai\n\n" + b.GroupKey + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	if g, ok := moav.Known(b.GroupKey); !ok || g.Added {
+		t.Fatalf("a built-in key became an added one: %+v", g)
+	}
+	for name, data := range map[string]string{"empty": "# rien\n", "not a key": "abcd essai\n"} {
+		if err := moav.AddGroups([]byte(data)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

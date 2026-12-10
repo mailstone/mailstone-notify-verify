@@ -86,6 +86,10 @@ type CodesReport struct {
 	// group, to compare with the one the network publishes.
 	Generated, Fingerprints int
 	GroupKey                string
+	// GroupKnown: the key is one the verifier trusts; GroupAdded: it was given
+	// by the operator, not built in; GroupName names the group.
+	GroupKnown, GroupAdded bool
+	GroupName              string
 	// AttestationsChecked: files of attestations were given (AttestationFiles
 	// of them). Attestations counts their lines, AttestationsOK those whose
 	// signature of the group holds for the identity of the deposit, and

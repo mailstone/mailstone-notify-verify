@@ -199,6 +199,11 @@ func (b *Bundle) checkAttestations(rep *Report, cr *CodesReport, groupKey string
 	}
 	raw, _ := hex.DecodeString(groupKey)
 	cr.GroupKey = leafv.SHA256Hex(raw)
+	if g, ok := moav.Known(groupKey); ok {
+		cr.GroupKnown, cr.GroupAdded, cr.GroupName = true, g.Added, g.Name
+	} else {
+		problem("%s: moa_group_key: the key of this group (SHA-256 %s) is not one of MOA Network that this verifier knows; nothing shows that the network produced these codes (the key of a test group is given with --moa-group-keys)", CodesKeysFile, cr.GroupKey)
+	}
 	if len(b.Attestations) == 0 {
 		return
 	}

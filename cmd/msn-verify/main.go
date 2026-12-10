@@ -64,7 +64,7 @@ func isBoolFlag(a string) bool { return strings.TrimLeft(a, "-") == "stellar" }
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
-  msn-verify bundle <dir|zip> [--messages DIR] [--attestations FILE]... [--stellar] [--horizon URL] [--out proces-verbal.pdf]
+  msn-verify bundle <dir|zip> [--messages DIR] [--attestations FILE]... [--moa-group-keys FILE] [--stellar] [--horizon URL] [--out proces-verbal.pdf]
   msn-verify line <dir|zip> <ms_id> [--messages DIR] [--eml message.eml] [--stellar] [--horizon URL] [--out preuve.pdf]
   msn-verify version
 
@@ -80,7 +80,9 @@ For codes produced by MOA Network, "bundle" also checks the attestation of
 the network on each verification fingerprint, when the issuer gives the file
 of attestations they saved from their customer area: it is read from the
 bundle, from beside the archive, or from the files named by --attestations.
-No key is needed.
+No key is needed. The public key of the group that signs them must be one
+of MOA Network, built in the tool; --moa-group-keys names a file of the keys
+of other groups to accept (a test group), one per line.
 
 Given the summary (<campaign>-synthese.zip), "bundle" checks what the summary
 can prove on its own: the electronic seal of rapport.pdf and the files it
@@ -125,12 +127,16 @@ func runBundle(args []string) int {
 	out := fs.String("out", "", "where to write the procès-verbal (default: msn-verify-<campaign>-<date>.pdf here)")
 	messages := fs.String("messages", "", "folder of the unzipped messages archive (default: the bundle itself, when it holds messages/)")
 	tsaAnchors := fs.String("tsa-anchors", "", "PEM file of additional timestamping authorities to trust (the eIDAS-listed Uanataca authorities are built in)")
+	groupKeys := fs.String("moa-group-keys", "", "file of public keys of additional groups to trust for the codes the network produced, one per line (a test group; the groups of MOA Network are built in)")
 	var attestations []string
 	fs.Func("attestations", "file of attestations of MOA Network on the verification fingerprints, saved by the issuer (may be repeated; default: those found in the bundle or beside the archive)",
 		func(v string) error { attestations = append(attestations, v); return nil })
 	fs.Parse(reorder(args))
 	if fs.NArg() != 1 {
 		usage()
+	}
+	if err := verify.AddGroupsFile(*groupKeys); err != nil {
+		return fail("error:", err)
 	}
 	w, err := open(fs.Arg(0), *messages, *tsaAnchors, attestations...)
 	if err != nil {

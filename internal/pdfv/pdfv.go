@@ -96,6 +96,8 @@ type BundleDoc struct {
 	// attestations of the group when files of attestations were given.
 	CodeGenerated, CodeFingerprints                   int
 	CodeGroupKey                                      string
+	CodeGroupKnown, CodeGroupAdded                    bool
+	CodeGroupName                                     string
 	AttestationsChecked                               bool
 	Attestations, AttestationsOK, AttestationsMissing int
 	Problems                                          []string
@@ -239,6 +241,16 @@ func WriteBundle(path string, b BundleDoc) error {
 			d.row(w, []string{"Liens renouvelés, ordres : feuilles recalculées, ancien lien et dépôt du nouveau", n(b.CodeRenewals), n(b.CodeRenewalsOK), n(b.CodeRenewals - b.CodeRenewalsOK)}, b.CodeRenewals != b.CodeRenewalsOK)
 			d.row(w, []string{"Liens renouvelés, messages : feuilles recalculées", n(b.CodeRenewalLines), n(b.CodeRenewalLinesOK), n(b.CodeRenewalLines - b.CodeRenewalLinesOK)}, b.CodeRenewalLines != b.CodeRenewalLinesOK)
 		}
+	}
+	if b.CodesChecked && b.CodeGroupKey != "" {
+		s := "reconnue"
+		switch {
+		case !b.CodeGroupKnown:
+			s = "NON RECONNUE"
+		case b.CodeGroupAdded:
+			s = "ajoutée"
+		}
+		d.row(w, []string{"Codes créés par le réseau, " + GroupLine(b.CodeGroupKnown, b.CodeGroupAdded, b.CodeGroupName) + " (SHA-256 de la clé : " + b.CodeGroupKey + ")", "", s, ""}, !b.CodeGroupKnown)
 	}
 	if b.CodesChecked && b.AttestationsChecked {
 		label := "Codes créés par le réseau, attestations : signature du groupe sur chaque empreinte, identité du dépôt"
@@ -698,4 +710,19 @@ func yesno(b bool) string {
 		return "oui"
 	}
 	return "NON"
+}
+
+// GroupLine says, for the reports, whose key signs the attestations of the
+// codes the network produced: a group built in the tool, one the operator
+// added, or one the verifier does not know.
+func GroupLine(known, added bool, name string) string {
+	switch {
+	case !known:
+		return "groupe : clé NON RECONNUE, ni intégrée à l'outil ni ajoutée par l'opérateur"
+	case added && name != "":
+		return "groupe : clé ajoutée par l'opérateur (" + name + "), non intégrée à l'outil"
+	case added:
+		return "groupe : clé ajoutée par l'opérateur, non intégrée à l'outil"
+	}
+	return "groupe MOA Network : " + name + ", clé intégrée à l'outil"
 }

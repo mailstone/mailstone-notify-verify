@@ -162,6 +162,9 @@ type Bundle struct {
 	// does, for the tests that forge a line.
 	Attestations []byte
 	GroupSign    func(identity, fingerprint string) string
+	// GroupKey is the public key of that group, what the verifier must trust
+	// (moav.AddGroups).
+	GroupKey string
 }
 
 type tree struct {
@@ -592,6 +595,7 @@ func (b *Bundle) codes(campaign string, rows []map[string]string, renewed map[st
 	groupSecret := new(big.Int).SetBytes(randBytes(31))
 	g2 := bls.NewG2()
 	groupKey := hex.EncodeToString(g2.ToCompressed(g2.MulScalarBig(g2.New(), g2.One(), groupSecret)))
+	b.GroupKey = groupKey
 	b.GroupSign = func(identity, fingerprint string) string {
 		id, _ := hex.DecodeString(identity)
 		msg := moav.AttestMessage([moav.IdentityLen]byte(id), []byte(fingerprint))

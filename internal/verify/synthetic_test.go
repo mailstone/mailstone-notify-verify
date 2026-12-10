@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mailstone/mailstone-notify-verify/internal/moav"
 	"github.com/mailstone/mailstone-notify-verify/internal/testbundle"
 	"github.com/mailstone/mailstone-notify-verify/internal/tsav"
 )
@@ -26,6 +27,11 @@ func buildSynthetic(t *testing.T, opts testbundle.Options) *testbundle.Bundle {
 	}
 	if err := tsav.AddAnchors(b.AnchorsPEM); err != nil {
 		t.Fatal(err)
+	}
+	if opts.Generated {
+		if err := moav.AddGroups([]byte(b.GroupKey + " groupe d'essai")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return b
 }

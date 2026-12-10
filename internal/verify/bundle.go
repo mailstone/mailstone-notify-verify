@@ -124,7 +124,7 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 					c.Attestations, c.AttestationsOK))
 			}
 			if c.GroupKey != "" {
-				out = append(out, "  · clé du groupe MOA Network (SHA-256) : "+c.GroupKey)
+				out = append(out, "  · "+pdfv.GroupLine(c.GroupKnown, c.GroupAdded, c.GroupName)+" (SHA-256 de la clé : "+c.GroupKey+")")
 			}
 		}
 		if c.Renewals > 0 {
@@ -194,6 +194,7 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 		doc.CodeReadings, doc.CodeReadingsOK, doc.CodeLinksRead, doc.CodeJournalKey = c.Readings, c.ReadingsOK, c.LinksRead, c.JournalKey
 		doc.CodeRenewals, doc.CodeRenewalsOK, doc.CodeRenewalLines, doc.CodeRenewalLinesOK = c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK
 		doc.CodeGenerated, doc.CodeFingerprints, doc.CodeGroupKey = c.Generated, c.Fingerprints, c.GroupKey
+		doc.CodeGroupKnown, doc.CodeGroupAdded, doc.CodeGroupName = c.GroupKnown, c.GroupAdded, c.GroupName
 		doc.AttestationsChecked, doc.Attestations, doc.AttestationsOK, doc.AttestationsMissing = c.AttestationsChecked, c.Attestations, c.AttestationsOK, c.AttestationsMissing
 	}
 	doc.CampaignEvents, doc.CampaignEventsOK = rep.JournalEvents, rep.JournalEventsOK

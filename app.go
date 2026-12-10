@@ -80,6 +80,11 @@ func (a *App) startup(ctx context.Context) {
 			runtime.LogWarningf(ctx, "ancres : %v", err)
 		}
 	}
+	if s, err := loadSettings(a.configDir); err == nil && s.GroupKeys != "" {
+		if err := verify.AddGroupsFile(s.GroupKeys); err != nil {
+			runtime.LogWarningf(ctx, "clés de groupe : %v", err)
+		}
+	}
 	// Files dropped on the window: the paths are known here only.
 	runtime.OnFileDrop(ctx, func(_, _ int, paths []string) {
 		if len(paths) > 0 {
@@ -135,10 +140,10 @@ func (a *App) SaveSettings(s Settings) error {
 	if err := saveSettings(a.configDir, s); err != nil {
 		return err
 	}
-	if s.TSAAnchors != "" {
-		return verify.AddAnchorsFile(s.TSAAnchors)
+	if err := verify.AddAnchorsFile(s.TSAAnchors); err != nil {
+		return err
 	}
-	return nil
+	return verify.AddGroupsFile(s.GroupKeys)
 }
 
 // FileDigest is a file and its SHA-256.
@@ -296,6 +301,9 @@ func cliCommand(sub, path, arg string, s Settings) string {
 	}
 	if s.TSAAnchors != "" {
 		parts = append(parts, "--tsa-anchors", quote(s.TSAAnchors))
+	}
+	if s.GroupKeys != "" && sub == "bundle" {
+		parts = append(parts, "--moa-group-keys", quote(s.GroupKeys))
 	}
 	return strings.Join(parts, " ")
 }
