@@ -494,3 +494,143 @@ func (b *Bundle) checkCampaignJournal(rep *Report) {
 		rep.problem("%s: %v", CampaignJournalFile, err)
 	}
 }
+
+// CodeFact is one row of codes.csv about a line: the deposit of its link, an
+// event of the reading journal about it, or the order of a renewal.
+type CodeFact struct {
+	Kind string // deposit, reading, renewal
+	Row  Row
+	// Renewed: the fact is about a link that replaced the one of the line.
+	Renewed bool
+	// Of a reading: the event of the journal behind it was recomputed and its
+	// signature holds for the key of codes.json; JournalNote says why not.
+	JournalOK   bool
+	JournalNote string
+}
+
+// LineCodes is what the archive holds about the confidential link of a line.
+type LineCodes struct {
+	// Facts, in the order of codes.csv.
+	Facts []CodeFact
+	// Messages are the rows of preuve-renouvellements.csv of the messages
+	// that carried a renewed link to the recipient of the line.
+	Messages []Row
+	// JournalKey is the SHA-256 of the key that signs the reading journal.
+	JournalKey string
+}
+
+// journalKey reads from codes.json the key that signs the reading journal.
+func (b *Bundle) journalKey() (ed25519.PublicKey, string, error) {
+	raw, err := b.ReadFile(CodesKeysFile)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", CodesKeysFile, err)
+	}
+	var meta codesMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return nil, "", fmt.Errorf("%s: %w", CodesKeysFile, err)
+	}
+	if meta.JournalPrefix != JournalPrefix {
+		return nil, "", fmt.Errorf("%s: journal format %q is not one this verifier knows", CodesKeysFile, meta.JournalPrefix)
+	}
+	k, err := hex.DecodeString(meta.JournalKey)
+	if err != nil || len(k) != ed25519.PublicKeySize {
+		return nil, "", fmt.Errorf("%s: journal_public_key is not an Ed25519 public key in hexadecimal", CodesKeysFile)
+	}
+	return k, leafv.SHA256Hex(k), nil
+}
+
+// PlaceExtras records the position of every leaf that preuve.csv does not
+// carry: the messages of the renewed links, the codes and the journal of the
+// campaign. The verification of one line needs them to rebuild its trees.
+func (b *Bundle) PlaceExtras() error {
+	var ignored []string // a leaf out of place fails the tree it claims
+	if fsx.Exists(b.FS, RenewalsProofFile) {
+		if err := b.forEachRowOf(RenewalsProofFile, func(row Row) error { b.CheckRow(row); return nil }); err != nil {
+			return fmt.Errorf("%s: %w", RenewalsProofFile, err)
+		}
+	}
+	for _, name := range []string{CodesFile, CampaignJournalFile} {
+		if !fsx.Exists(b.FS, name) {
+			continue
+		}
+		err := b.forEachRowOf(name, func(row Row) error {
+			b.place(row["tree"], row["index"], row["leaf"], &ignored)
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// CodesOfLine gathers what codes.csv says of a line: the deposit of its link
+// and every event about it, the orders that renewed the link, then the
+// deposit and the events of each new link. It returns nil for an archive
+// without codes. The leaves are left to the caller; the event of the journal
+// behind each reading is verified here.
+func (b *Bundle) CodesOfLine(msID string) (*LineCodes, error) {
+	if !fsx.Exists(b.FS, CodesFile) {
+		return nil, nil
+	}
+	pub, keySHA, keyErr := b.journalKey()
+	// The messages of the recipient: the one of the line, then the one of
+	// each renewed link, which every order of renewal of the line names.
+	mine := map[string]bool{msID: true}
+	err := b.forEachRowOf(CodesFile, func(row Row) error {
+		if row["kind"] == "renewal" && row["ms_id"] == msID && row["new_ms_id"] != "" {
+			mine[row["new_ms_id"]] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", CodesFile, err)
+	}
+	lc := &LineCodes{JournalKey: keySHA}
+	err = b.forEachRowOf(CodesFile, func(row Row) error {
+		if !mine[row["ms_id"]] {
+			return nil
+		}
+		f := CodeFact{Kind: row["kind"], Row: row, Renewed: row["kind"] != "renewal" && row["ms_id"] != msID}
+		if f.Kind == "reading" {
+			seq, errSeq := strconv.ParseUint(row["journal_seq"], 10, 64)
+			at, errAt := time.Parse(time.RFC3339Nano, row["event_at"])
+			switch {
+			case keyErr != nil:
+				f.JournalNote = keyErr.Error()
+			case errSeq != nil || errAt != nil:
+				f.JournalNote = "journal_seq or event_at unreadable"
+			default:
+				sum := JournalEventHash(seq, at, row["event_kind"], row["link_id"], row["campaign_id"], row["journal_prev"])
+				sig, errSig := hex.DecodeString(row["journal_sig"])
+				switch {
+				case hex.EncodeToString(sum[:]) != row["journal_event_hash"]:
+					f.JournalNote = "journal event fingerprint differs from the recomputation"
+				case errSig != nil || !ed25519.Verify(pub, sum[:], sig):
+					f.JournalNote = "journal event signature is not valid for the key of " + CodesKeysFile
+				case row["journal_key"] != keySHA:
+					f.JournalNote = "journal_key is not the key of " + CodesKeysFile
+				default:
+					f.JournalOK = true
+				}
+			}
+		}
+		lc.Facts = append(lc.Facts, f)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", CodesFile, err)
+	}
+	if len(mine) > 1 && fsx.Exists(b.FS, RenewalsProofFile) {
+		err := b.forEachRowOf(RenewalsProofFile, func(row Row) error {
+			if row["ms_id"] != msID && mine[row["ms_id"]] {
+				lc.Messages = append(lc.Messages, row)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", RenewalsProofFile, err)
+		}
+	}
+	return lc, nil
+}

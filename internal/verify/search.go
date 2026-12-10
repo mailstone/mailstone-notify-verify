@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/mailstone/mailstone-notify-verify/internal/bundle"
 	"github.com/mailstone/mailstone-notify-verify/internal/fsx"
 )
 
@@ -14,6 +15,11 @@ type Hit struct {
 	MsID      string
 	Status    string // ms_statut of resultat.csv, or delivery_status of preuve.csv
 	Recipient string
+	// Link, for a campaign of confidential codes: "read" when the content of
+	// the link of the line (or of a link that renewed it) was handed over,
+	// "unread" when it was deposited and never read, "" without a link. It is
+	// what codes.csv says; the verification of the line proves it.
+	Link string
 	// Field and Value say where the text was found: the first matching
 	// column and its content, so that the reader sees why the line matched.
 	Field string
@@ -79,7 +85,70 @@ func (w *Workspace) FindLines(query string, limit int) ([]Hit, int, error) {
 			hits = append(hits, Hit{MsID: row["ms_id"], Status: row[statusKey], Recipient: row[recipientKey], Field: field, Value: value, Row: row})
 		}
 	}
+	if err := w.linkStates(hits); err != nil {
+		return hits, total, err
+	}
 	return hits, total, nil
+}
+
+// linkStates says, for the lines found, whether their confidential link was
+// read, from codes.csv when the deliverable has one.
+func (w *Workspace) linkStates(hits []Hit) error {
+	if len(hits) == 0 || !fsx.Exists(w.FS, bundle.CodesFile) {
+		return nil
+	}
+	c, err := openCSV(w.FS, bundle.CodesFile)
+	if err != nil {
+		return err
+	}
+	defer c.close()
+	col := map[string]int{}
+	for i, h := range c.head {
+		col[h] = i
+	}
+	get := func(rec []string, name string) string {
+		if i, ok := col[name]; ok && i < len(rec) {
+			return rec[i]
+		}
+		return ""
+	}
+	// A renewed link belongs to a message of its own, which the order of
+	// the renewal ties to the line.
+	deposited, read, lineOf := map[string]bool{}, map[string]bool{}, map[string]string{}
+	for {
+		rec, err := c.r.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		ms := get(rec, "ms_id")
+		switch get(rec, "kind") {
+		case "deposit":
+			deposited[ms] = true
+		case "renewal":
+			lineOf[get(rec, "new_ms_id")] = ms
+		case "reading":
+			if get(rec, "event_kind") == "read" {
+				read[ms] = true
+			}
+		}
+	}
+	for renewed, line := range lineOf {
+		if read[renewed] {
+			read[line] = true
+		}
+	}
+	for i := range hits {
+		switch id := hits[i].MsID; {
+		case read[id]:
+			hits[i].Link = "read"
+		case deposited[id]:
+			hits[i].Link = "unread"
+		}
+	}
+	return nil
 }
 
 // delimiter guesses the separator of a CSV file from its first line: the

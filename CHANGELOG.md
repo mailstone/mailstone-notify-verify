@@ -23,6 +23,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   nomme, puis la feuille de dépôt du nouveau lien, et les renouvellements d'une même ligne doivent se suivre. Le
   message qui porte le nouveau lien est prouvé par `preuve-renouvellements.csv`, vérifié comme `preuve.csv`
   (feuilles, arbres, message reconstitué). Les lignes de `resultat.csv` restent celles du fichier d'entrée.
+- **Preuve de lecture par destinataire** : la vérification d'une ligne d'une campagne de codes ou de documents
+  confidentiels (onglet « Destinataires », commande `line`) porte désormais aussi sur son lien. Elle dit si le
+  contenu a été remis au destinataire et quand, combien de tentatives ont été refusées, si le lien a été révoqué
+  ou renouvelé, puis vérifie un à un, dans l'ordre du temps, le dépôt, chaque événement du journal des lectures
+  (feuille recalculée, place dans son arbre, jeton, empreinte et signature Ed25519 de l'événement), l'ordre de
+  chaque renouvellement, le message et le dépôt du nouveau lien. Le document de preuve de la ligne s'intitule alors
+  « Preuve d'envoi, d'acheminement et de lecture » et porte ce compte rendu ; le dossier technique donne chaque
+  feuille et l'événement du journal qui la fonde. Le message qui a porté un nouveau lien est reconstitué et comparé
+  à son empreinte, comme celui de la ligne. Dans la recherche d'un destinataire, le statut dit aussi « lu » ou
+  « non lu ». Une ligne d'une campagne sans codes se vérifie comme avant.
 - **Attestations de MOA Network** : pour un code créé par le réseau à l'ouverture du lien, la feuille de dépôt porte
   désormais l'identité que le réseau signe (`identity`) et `codes.json` la clé publique du groupe (`moa_group_key`).
   Quand l'émetteur fournit le fichier des attestations qu'il enregistre depuis son espace client

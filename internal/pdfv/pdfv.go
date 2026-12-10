@@ -111,7 +111,17 @@ type BundleDoc struct {
 
 // Leaf is one verified leaf of a line.
 type Leaf struct {
-	Title     string
+	Title string
+	// Kind names the fact: emission, delivery, correction, then for a
+	// confidential link secret_deposit, secret_reading, secret_renewal,
+	// renewal_emission and renewal_delivery (the message of a renewed link).
+	Kind string
+	// Renewed: the fact is about a link that replaced the one of the line.
+	Renewed bool
+	// Journal, of a reading: what the check of the event of the reading
+	// journal behind the leaf found, and whether it holds.
+	Journal   string
+	JournalOK bool
 	Fields    []string
 	Facts     map[string]string
 	Hash      string
@@ -145,8 +155,10 @@ type PieceRow struct {
 
 // MessageDoc is what was found about the message of a line.
 type MessageDoc struct {
-	Provided bool   // the messages archive was at hand
-	Composed bool   // the line carries a message_hash (a message was composed)
+	Provided bool // the messages archive was at hand
+	Composed bool // the line carries a message_hash (a message was composed)
+	// MsID is set for the message of a renewed link, which is not the one of the line.
+	MsID     string
 	Source   string // the delivered file the message was rebuilt from
 	Written  string // where the exact message was written
 	Size     int
@@ -158,15 +170,48 @@ type MessageDoc struct {
 	Problems []string
 }
 
+// LinkEvent is one fact about the confidential link of a line, in clear.
+type LinkEvent struct {
+	At      string // RFC 3339, as the leaf has it
+	Kind    string // deposit, renewal, renewal_emission, renewal_delivery, or the nature of the journal event
+	Label   string
+	Renewed bool // about a link that replaced the one of the line
+	OK      bool // its leaf, tree, token and journal event hold
+}
+
+// LinkDoc is the account of the confidential link of a line: what was
+// deposited for it, whether its content was handed over, what was refused.
+type LinkDoc struct {
+	Content                string // code, document, both, generated
+	MaxReads               int
+	ExpiresAt, DepositedAt string
+	// Reads counts the handovers of the content, FirstRead dates the first.
+	Reads     int
+	FirstRead string
+	// Refused counts the attempts the reading service turned down.
+	Refused int
+	// Revoked: the issuer revoked the link without renewing it.
+	Revoked    bool
+	Renewals   int
+	JournalKey string // SHA-256 of the key that signs the reading journal
+	// Messages are the messages that carried a renewed link, rebuilt and
+	// compared with their line like the message of the line itself.
+	Messages []MessageDoc
+	Events   []LinkEvent
+	OK       bool
+}
+
 // LineDoc is the content of the proof document of one line.
 type LineDoc struct {
 	MsID, Campaign string
 	Exec           Execution
 	Message        MessageDoc
-	Leaves         []Leaf
-	Verdict        string
-	OK             bool
-	Files          []FileRow
+	// Link is set for a line of a campaign of confidential codes.
+	Link    *LinkDoc
+	Leaves  []Leaf
+	Verdict string
+	OK      bool
+	Files   []FileRow
 }
 
 var (
@@ -366,10 +411,14 @@ func WriteBundle(path string, b BundleDoc) error {
 
 // WriteLine renders the proof document of one line.
 func WriteLine(path string, l LineDoc) error {
-	d := newDoc("msn-verify · preuve d'envoi et d'acheminement · " + l.MsID)
+	title := "Preuve d'envoi et d'acheminement"
+	if l.Link != nil {
+		title = "Preuve d'envoi, d'acheminement et de lecture"
+	}
+	d := newDoc("msn-verify · " + strings.ToLower(title[:1]) + title[1:] + " · " + l.MsID)
 	pdf := d.pdf
 	d.font("B", 16, navy)
-	pdf.CellFormat(0, 9, d.tr("Preuve d'envoi et d'acheminement"), "", 1, "L", false, 0, "")
+	pdf.CellFormat(0, 9, d.tr(title), "", 1, "L", false, 0, "")
 	d.font("", 9, muted)
 	pdf.CellFormat(0, 5, d.tr(fmt.Sprintf("Ligne %s · campagne %s · %s %s · %s", l.MsID, l.Campaign, l.Exec.Tool, l.Exec.Version, l.Exec.Finished.Format("02/01/2006 15:04:05 MST"))), "", 1, "L", false, 0, "")
 	pdf.Ln(2)
@@ -379,7 +428,45 @@ func WriteLine(path string, l LineDoc) error {
 	d.execution(l.Exec)
 
 	d.h2("Message")
-	switch m := l.Message; {
+	d.message(l.Message)
+	if l.Link != nil {
+		for _, m := range l.Link.Messages {
+			d.h2("Message du nouveau lien · " + m.MsID)
+			d.message(m)
+		}
+	}
+	d.link(l.Link)
+
+	for _, lf := range l.Leaves {
+		d.h2(lf.Title)
+		for _, f := range lf.Fields {
+			d.kv(f, lf.Facts[f])
+		}
+		d.kv("feuille (SHA-256)", lf.Hash)
+		d.kv("arbre · index", fmt.Sprintf("%s · %d", lf.Tree, lf.Index))
+		for i, s := range lf.Path {
+			d.kv(fmt.Sprintf("chemin %d (%s)", i+1, s.Position), s.Hash)
+		}
+		d.kv("racine", lf.Root)
+		d.kv("chemin recalculé", yesno(lf.PathOK))
+		d.kv("horodatage", fmt.Sprintf("%s · série %s · %s", lf.TSATime, lf.TSASerial, lf.TSASign))
+		d.kv("jeton couvre la racine", yesno(lf.TSAOK))
+		if lf.Journal != "" {
+			d.kv("journal des lectures", lf.Journal)
+			d.kv("événement du journal vérifié", yesno(lf.JournalOK))
+		}
+		if lf.Stellar != "" {
+			d.kv("transaction Stellar", fmt.Sprintf("%s · ledger %d · %s", lf.Stellar, lf.Ledger, lf.StellarOK))
+		}
+		pdf.Ln(2)
+	}
+	return d.closeLine(path, l)
+}
+
+// message writes what the rebuilding of a message found.
+func (d *doc) message(m MessageDoc) {
+	pdf := d.pdf
+	switch {
 	case !m.Composed:
 		d.kv("message", "aucun : la ligne a été écartée avant l'envoi, rien n'a été composé")
 	case !m.Provided:
@@ -408,33 +495,78 @@ func WriteLine(path string, l LineDoc) error {
 		}
 	}
 	pdf.Ln(2)
+}
 
-	for _, lf := range l.Leaves {
-		d.h2(lf.Title)
-		for _, f := range lf.Fields {
-			d.kv(f, lf.Facts[f])
-		}
-		d.kv("feuille (SHA-256)", lf.Hash)
-		d.kv("arbre · index", fmt.Sprintf("%s · %d", lf.Tree, lf.Index))
-		for i, s := range lf.Path {
-			d.kv(fmt.Sprintf("chemin %d (%s)", i+1, s.Position), s.Hash)
-		}
-		d.kv("racine", lf.Root)
-		d.kv("chemin recalculé", yesno(lf.PathOK))
-		d.kv("horodatage", fmt.Sprintf("%s · série %s · %s", lf.TSATime, lf.TSASerial, lf.TSASign))
-		d.kv("jeton couvre la racine", yesno(lf.TSAOK))
-		if lf.Stellar != "" {
-			d.kv("transaction Stellar", fmt.Sprintf("%s · ledger %d · %s", lf.Stellar, lf.Ledger, lf.StellarOK))
-		}
-		pdf.Ln(2)
-	}
-
+// closeLine ends the proof document of a line: the files used, the notes.
+func (d *doc) closeLine(path string, l LineDoc) error {
+	pdf := d.pdf
 	d.files(l.Files, "Fichiers utilisés (empreintes SHA-256)")
+	if l.Link != nil {
+		d.note("Le lien confidentiel : le contenu est déposé scellé au service de lecture, qui tient un journal signé de ce qui arrive à chaque lien. " +
+			"Chaque dépôt et chaque événement de ce journal est une feuille, recalculée ici et retrouvée dans son arbre horodaté ; l'empreinte de l'événement est recalculée " +
+			"et sa signature Ed25519 vérifiée avec la clé publiée dans codes.json. Une lecture est la remise du contenu à la personne qui a ouvert le lien : " +
+			"la preuve porte sur cette remise et sur son instant, pas sur l'identité de la personne.")
+	}
 	d.note("Le message est reconstitué depuis l'archive des messages ; son SHA-256 est le champ message_hash de la feuille d'émission. " +
 		"Chaque feuille est le SHA-256 de son préfixe et de ses champs séparés par un saut de ligne ; la racine se reconstruit par SHA-256(gauche || droite) " +
 		"le long du chemin ; le jeton RFC 3161 horodate la racine ; la transaction Stellar la porte en mémo. Tout se recalcule sans dépendre de l'émetteur de la campagne ni de son opérateur. " +
 		"Ce document est écrit par msn-verify à la fin de son exécution et ne porte aucun cachet.")
 	return pdf.OutputFileAndClose(path)
+}
+
+// link writes the account of the confidential link of a line: what was
+// deposited, whether it was read, then every fact in the order of time.
+func (d *doc) link(l *LinkDoc) {
+	if l == nil {
+		return
+	}
+	d.h2("Lien confidentiel : dépôt, lecture et tentatives")
+	contents := map[string]string{"code": "un code", "document": "un document", "both": "un code et un document",
+		"generated": "un code créé par le réseau à l'ouverture du lien"}
+	what := contents[l.Content]
+	if what == "" {
+		what = l.Content
+	}
+	d.kv("contenu du lien", what)
+	d.kv("déposé le", utc(l.DepositedAt))
+	d.kv("valable jusqu'au", utc(l.ExpiresAt))
+	d.kv("lectures autorisées", n(l.MaxReads))
+	if l.Reads > 0 {
+		times := "une remise inscrite au journal"
+		if l.Reads > 1 {
+			times = n(l.Reads) + " remises inscrites au journal, la première à cette date"
+		}
+		d.kv("lecture", fmt.Sprintf("OUI : contenu remis au destinataire le %s UTC (%s)", utc(l.FirstRead), times))
+	} else {
+		d.kv("lecture", "NON : aucune remise du contenu n'est inscrite au journal des lectures")
+	}
+	d.kv("tentatives refusées", n(l.Refused))
+	d.kv("renouvellements du lien", n(l.Renewals))
+	if l.Revoked {
+		d.kv("révocation", "le lien a été révoqué par l'émetteur")
+	}
+	d.kv("clé du journal (SHA-256)", l.JournalKey)
+	d.kv("faits du lien vérifiés", yesno(l.OK))
+	d.pdf.Ln(1)
+	w := []float64{120, 40, 20}
+	d.head(w, []string{"Fait, dans l'ordre du temps", "Date (UTC)", "Vérifié"})
+	for _, e := range l.Events {
+		label := e.Label
+		if e.Renewed {
+			label += " (lien renouvelé)"
+		}
+		d.row(w, []string{label, utc(e.At), yesno(e.OK)}, !e.OK)
+	}
+	d.pdf.Ln(2)
+}
+
+// utc writes a date of a leaf for a reader, in UTC as the leaf has it.
+func utc(s string) string {
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil {
+		return s
+	}
+	return t.UTC().Format("02/01/2006 15:04:05")
 }
 
 // ---------------------------------------------------------------- helpers

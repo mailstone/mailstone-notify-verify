@@ -451,7 +451,7 @@ function renderHits() {
         return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
     };
     tbl.innerHTML = hits.length ? `<thead><tr><th>${esc(t('lines.col.id'))}</th><th>${esc(t('lines.col.recipient'))}</th><th>${esc(t('lines.col.status'))}</th><th>${esc(t('lines.col.match'))}</th></tr></thead><tbody>` +
-        hits.map((h) => `<tr data-id="${esc(h.MsID)}"><td class="mono">${esc(h.MsID)}</td><td>${mark(h.Recipient)}</td><td>${esc(h.Status)}</td><td><span class="muted">${esc(h.Field)}</span> · ${mark(h.Value)}</td></tr>`).join('') + '</tbody>' : '';
+        hits.map((h) => `<tr data-id="${esc(h.MsID)}"><td class="mono">${esc(h.MsID)}</td><td>${mark(h.Recipient)}</td><td>${esc(h.Status)}${h.Link ? ' · ' + esc(t('lines.link.' + h.Link)) : ''}</td><td><span class="muted">${esc(h.Field)}</span> · ${mark(h.Value)}</td></tr>`).join('') + '</tbody>' : '';
     tbl.querySelectorAll('tbody tr').forEach((tr) => { tr.onclick = () => verifyLine(tr.dataset.id); });
 }
 
@@ -471,11 +471,28 @@ async function verifyLine(id) {
     } catch (e) { fail(e, t('journal.a.line')); }
     finally { state.busy = false; }
 }
-function leafKind(title) {
-    const s = (title || '').toLowerCase();
-    if (s.includes('mission')) return 'emission';
-    if (s.includes('corrective')) return 'correction';
-    return 'delivery';
+// leafKind names the fact a verified leaf carries.
+function leafKind(l) {
+    return (l && l.Kind) || 'delivery';
+}
+// The events of the reading journal that turn an attempt down.
+const REFUSALS = ['refused_consumed', 'refused_proof', 'locked', 'refused_expired', 'refused_revoked', 'sms_refused', 'sms_exhausted'];
+function eventLabel(kind) {
+    const key = 'link.event.' + kind;
+    const s = t(key);
+    return s === key ? t('link.event.unknown', { kind }) : s;
+}
+// linkItem says in one block whether the confidential link of the line was
+// read, how many attempts were refused and whether it was renewed.
+function linkItem(link) {
+    const read = link.Reads > 0;
+    const parts = [read ? (link.Reads > 1 ? t('link.read.many', { n: fmtNum(link.Reads), date: fmtDate(link.FirstRead) }) : t('link.read.text', { date: fmtDate(link.FirstRead) })) : t('link.unread.text')];
+    if (link.Refused) parts.push(t('link.refused', { n: fmtNum(link.Refused) }));
+    if (link.Renewals) parts.push(t('link.renewals', { n: fmtNum(link.Renewals) }));
+    if (link.Revoked) parts.push(t('link.revoked'));
+    parts.push(link.OK ? t('link.verified') : t('link.ko'));
+    if (read) parts.push(t('link.limit'));
+    return checkItem(link.OK, read ? t('link.read.title') : t('link.unread.title'), parts.join(' '), `${esc(t('link.journalKey'))} <code>${esc(link.JournalKey || '—')}</code>`);
 }
 function renderLine() {
     const r = state.line;
@@ -490,18 +507,38 @@ function renderLine() {
     else if (!m.Provided) items.push(checkItem(null, t('line.message.title'), t('line.message.notProvided'), `<code>${esc(m.Expected)}</code>`));
     else items.push(checkItem(m.OK, t('line.message.title'), m.OK ? t('line.message.ok', { size: fmtBytes(m.Size) }) : t('line.message.ko') + ' ' + (m.Problems || []).join(' · '), `<code>${esc(m.SHA256)}</code>` + ((m.Pieces || []).length ? '<br>' + m.Pieces.map((p) => esc(p.Name) + ' (' + fmtBytes(p.Size) + ')').join(', ') : '')));
     const stellarAsked = !!(state.settings && state.settings.stellar);
+    let linkShown = false;
     (r.leaves || []).forEach((l, k) => {
-        const kind = leafKind(l.Title);
+        const kind = leafKind(l);
         const f = l.Facts || {};
-        const ok = !!(l.HashOK && l.PathOK && l.TSAOK && (!stellarAsked || !l.Stellar || (l.StellarOK || '').startsWith('confirm')));
-        let text;
-        if (kind === 'emission') text = t('line.emission.text', { date: fmtDate(f.submitted_at) });
+        const ok = !!(l.HashOK && l.PathOK && l.TSAOK && (!l.Journal || l.JournalOK) && (!stellarAsked || !l.Stellar || (l.StellarOK || '').startsWith('confirm')));
+        // The account of the confidential link comes before its facts.
+        if (r.link && !linkShown && !['emission', 'delivery', 'correction'].includes(kind)) {
+            linkShown = true;
+            items.push(linkItem(r.link));
+        }
+        // The message of a renewed link comes before its emission.
+        if (kind === 'renewal_emission' && r.link) {
+            const nm = (r.link.Messages || []).find((x) => x.MsID === f.ms_id);
+            if (nm && nm.Composed) items.push(nm.Provided
+                ? checkItem(nm.OK, t('line.renewal_message.title'), nm.OK ? t('line.message.ok', { size: fmtBytes(nm.Size) }) : t('line.message.ko') + ' ' + (nm.Problems || []).join(' · '), `${esc(nm.MsID)} · <code>${esc(nm.SHA256)}</code>`)
+                : checkItem(null, t('line.renewal_message.title'), t('line.message.notProvided'), `<code>${esc(nm.Expected)}</code>`));
+        }
+        let text, title = t('line.' + kind + '.title');
+        if (kind === 'emission' || kind === 'renewal_emission') text = t('line.emission.text', { date: fmtDate(f.submitted_at) });
         else if (kind === 'correction') text = t('line.correction.text', { status: statusLabel(f.delivery_status), date: fmtDate(f.delivered_at) });
-        else text = t('line.delivery.text', { status: statusLabel(f.delivery_status) + (f.smtp_code ? ' (' + f.smtp_code + ')' : ''), date: fmtDate(f.delivered_at) });
-        if (!ok) text += ' ' + t('line.leaf.ko');
+        else if (kind === 'secret_deposit') text = t('line.secret_deposit.text', { date: fmtDate(f.deposited_at), content: t('link.content.' + f.content), n: f.max_reads, until: fmtDate(f.expires_at) });
+        else if (kind === 'secret_renewal') text = t('line.secret_renewal.text', { n: f.renewal_no, date: fmtDate(f.requested_at) });
+        else if (kind === 'secret_reading') {
+            title = t('line.event.' + (f.event_kind === 'read' ? 'read' : REFUSALS.includes(f.event_kind) ? 'refused' : 'other') + '.title');
+            text = t('line.event.text', { label: eventLabel(f.event_kind), date: fmtDate(f.event_at) });
+            if (l.Journal && !l.JournalOK) text += ' ' + t('line.journal.ko');
+        } else text = t('line.delivery.text', { status: statusLabel(f.delivery_status) + (f.smtp_code ? ' (' + f.smtp_code + ')' : ''), date: fmtDate(f.delivered_at) });
+        if (l.Renewed && kind.startsWith('secret_')) title += ' ' + t('link.renewed');
+        if (!(l.HashOK && l.PathOK && l.TSAOK)) text += ' ' + t('line.leaf.ko');
         const adv = `${esc(t('leaf.tree'))} ${esc(l.Tree)} · ${esc(t('leaf.index'))} ${l.Index} · ${esc(t('leaf.tsa'))} ${esc(l.TSATime || '—')} · ${esc(t('leaf.serial'))} ${esc(l.TSASerial || '—')}`;
         const tree = (l.Nodes || []).length > 1 ? `<details class="tree-details"><summary>${esc(t('tree.show'))}</summary><div class="tree-view" data-leaf="${k}"></div></details>` : '';
-        items.push(checkItem(ok, t('line.' + kind + '.title'), text, adv, tree));
+        items.push(checkItem(ok, title, text, adv, tree));
     });
     $('line-checks').innerHTML = items.join('');
     $('line-checks').querySelectorAll('.tree-view').forEach((el) => { el.innerHTML = drawTree(r.leaves[Number(el.dataset.leaf)]); });
@@ -585,6 +622,7 @@ function renderDossier() {
     const m = d.message || {};
     $('line-dossier').innerHTML = `<dl class="facts">
         <dt>${esc(t('line.message.title'))}</dt><dd><code>${esc(m.hash || '—')}</code>${m.rebuilt ? ` · ${esc(m.source)} · ${esc(fmtBytes(m.size))} <span class="${m.ok ? 'ok' : 'ko'}">${m.ok ? '✓' : '✗'}</span>` : ''}</dd>
+        ${(d.renewalMessages || []).map((x) => `<dt>${esc(t('line.renewal_message.title'))}</dt><dd>${esc(x.msId)} · <code>${esc(x.hash || '—')}</code>${x.rebuilt ? ` · ${esc(x.source)} · ${esc(fmtBytes(x.size))} <span class="${x.ok ? 'ok' : 'ko'}">${x.ok ? '✓' : '✗'}</span>` : ''}</dd>`).join('')}
         ${d.guide ? `<dt>GUIDE-TECHNIQUE.md</dt><dd><a class="link" id="dossier-guide">${esc(t('adv.openGuide'))}</a></dd>` : ''}
     </dl>`;
     const g = $('dossier-guide');
@@ -601,6 +639,7 @@ function renderDossier() {
                 <dt>${esc(t('leaf.root'))}</dt><dd><code>${esc(l.root)}</code> · ${esc(t('leaf.pathN', { n: (l.path || []).length }))} ${ok(l.pathOk)}</dd>
                 ${tok ? `<dt>${esc(t('leaf.tsa'))}</dt><dd>${esc(tok.time || '—')} · ${esc(t('leaf.serial'))} ${esc(tok.serial || '—')} · ${esc(tok.signer || '')} · ${esc(tok.anchor || '')} ${ok(tok.coversRoot && tok.signatureOk && tok.chainOk)}${tok.error ? ` · <span class="ko">${esc(tok.error)}</span>` : ''}</dd>` : ''}
                 ${st ? `<dt>${esc(t('leaf.stellar'))}</dt><dd>${esc(st.network)} · <code>${esc(st.tx)}</code> · ${esc(t('leaf.ledger', { n: st.ledger }))} · memo = ${esc(t('leaf.root')).toLowerCase()}</dd>` : ''}
+                ${l.journal ? `<dt>${esc(t('adv.journal'))}</dt><dd>${esc(t('adv.journal.text', { seq: l.journal.seq, kind: l.journal.kind, at: l.journal.at, hash: l.journal.hash, key: l.journal.keySha256 }))} ${ok(l.journal.ok)}${l.journal.note ? ` · <span class="ko">${esc(l.journal.note)}</span>` : ''}</dd>` : ''}
                 ${l.error ? `<dt>!</dt><dd class="ko">${esc(l.error)}</dd>` : ''}
             </dl>
             ${lk ? `<details><summary>${esc(t('adv.linkLeaf'))}</summary><pre>${esc(lk.preimage)}</pre><div class="mono">${esc(lk.hash)}</div></details>` : ''}
@@ -770,7 +809,7 @@ function printSheet(kind) {
     let html = '';
     if (kind === 'line' && state.line) {
         const r = state.line, row = r.row || {};
-        const tech = (r.leaves || []).map((l) => `<tr><td>${esc(t('adv.leaf.' + leafKind(l.Title)))}</td><td class="mono">${esc(short(l.Hash, 24))}</td><td>${esc(l.Tree)} · ${l.Index}</td><td class="mono">${esc(short(l.Root, 24))}</td><td>${esc(l.TSATime || '—')}<br>${esc(l.TSASerial || '')}</td></tr>`).join('');
+        const tech = (r.leaves || []).map((l) => `<tr><td>${esc(t('adv.leaf.' + leafKind(l)))}</td><td class="mono">${esc(short(l.Hash, 24))}</td><td>${esc(l.Tree)} · ${l.Index}</td><td class="mono">${esc(short(l.Root, 24))}</td><td>${esc(l.TSATime || '—')}<br>${esc(l.TSASerial || '')}</td></tr>`).join('');
         html = printHeader(t('print.title.line')) + `<h2>${esc(r.msId)}${row.recipient_email ? ' · ' + esc(row.recipient_email) : ''}</h2>` + printClone('line-verdict') + printClone('line-checks') +
             `<h2>${esc(t('print.technical'))}</h2><table class="print-tech"><thead><tr><th>${esc(t('common.leaf'))}</th><th>${esc(t('leaf.hash'))}</th><th>${esc(t('leaf.tree'))} · ${esc(t('leaf.index'))}</th><th>${esc(t('leaf.root'))}</th><th>${esc(t('leaf.tsa'))}</th></tr></thead><tbody>${tech}</tbody></table>`;
     } else if (state.outcome || state.synth) {

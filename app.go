@@ -417,6 +417,7 @@ type LineOutcome struct {
 	Trace       []string          `json:"trace"`
 	Leaves      []pdfv.Leaf       `json:"leaves"`
 	Message     pdfv.MessageDoc   `json:"message"`
+	Link        *pdfv.LinkDoc     `json:"link"` // the confidential link of the line, null without codes
 	Row         map[string]string `json:"row"`
 	Started     time.Time         `json:"started"`
 	DurationMs  int64             `json:"durationMs"`
@@ -441,7 +442,7 @@ func (a *App) VerifyLine(msID string) (*LineOutcome, error) {
 	a.mu.Lock()
 	a.lineRes = res
 	a.mu.Unlock()
-	return &LineOutcome{MsID: msID, OK: res.OK, Verdict: res.Verdict, Trace: res.Trace, Leaves: res.Leaves, Message: res.Message, Row: res.Row,
+	return &LineOutcome{MsID: msID, OK: res.OK, Verdict: res.Verdict, Trace: res.Trace, Leaves: res.Leaves, Message: res.Message, Link: res.Link, Row: res.Row,
 		Started: res.Started, DurationMs: res.Finished.Sub(res.Started).Milliseconds(), Command: opts.Command, DefaultName: res.DefaultDocumentName()}, nil
 }
 
