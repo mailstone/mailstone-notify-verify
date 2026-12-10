@@ -65,8 +65,11 @@ type BundleDoc struct {
 	Lines, LinesOK, LinesKO    int
 	Trees, TreesOK, TreesKO    int
 	Tokens, TokensOK, TokensKO int
-	Stellar, StellarOK         int
-	ClosingChecked, ClosingOK  bool
+	// Tokens whose signer is not under a trusted timestamping authority, and those signers.
+	TokensUntrusted           int
+	UntrustedSigners          []string
+	Stellar, StellarOK        int
+	ClosingChecked, ClosingOK bool
 	// Messages: the lines that carry a message, when the messages archive
 	// was at hand (MessagesChecked); Received: the files of recu/.
 	MessagesChecked                                  bool
@@ -263,7 +266,11 @@ func WriteBundle(path string, b BundleDoc) error {
 		d.row(w, []string{"Journal de campagne : feuilles recalculées, événements chaînés", n(b.CampaignEvents), n(b.CampaignEventsOK), n(b.CampaignEvents - b.CampaignEventsOK)}, b.CampaignEvents != b.CampaignEventsOK)
 	}
 	d.row(w, []string{"Arbres : racines reconstruites, chaînage", n(b.Trees), n(b.TreesOK), n(b.TreesKO)}, b.TreesKO > 0)
-	d.row(w, []string{"Jetons RFC 3161 : signature, racine couverte, autorité reconnue", n(b.Tokens), n(b.TokensOK), n(b.TokensKO)}, b.TokensKO > 0)
+	jetons := "Jetons RFC 3161 : signature, racine couverte, autorité reconnue"
+	if b.TokensUntrusted > 0 {
+		jetons += fmt.Sprintf(" (%s signés par une autorité que l'outil ne reconnaît pas : %s)", n(b.TokensUntrusted), strings.Join(b.UntrustedSigners, ", "))
+	}
+	d.row(w, []string{jetons, n(b.Tokens), n(b.TokensOK), n(b.TokensKO)}, b.TokensKO > 0)
 	if b.Tokens > 0 {
 		s := "vérifié"
 		if !b.TokenOrderOK {

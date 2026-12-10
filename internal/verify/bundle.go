@@ -137,6 +137,9 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 	}
 	out = append(out, fmt.Sprintf("arbres   %d · %d racines reconstruites · %d en échec", rep.Trees, rep.TreesOK, rep.TreesKO))
 	out = append(out, fmt.Sprintf("jetons   %d · %d valides et couvrant leur racine · %d en échec", rep.Tokens, rep.TokensOK, rep.TokensKO))
+	if rep.TokensUntrusted > 0 {
+		out = append(out, fmt.Sprintf("  · %d jetons signés par une autorité d'horodatage que l'outil ne reconnaît pas : %s (pour une archive d'essai, donner son certificat par --tsa-anchors)", rep.TokensUntrusted, strings.Join(rep.UntrustedSigners, ", ")))
+	}
 	if rep.Tokens > 0 {
 		if rep.TokenOrderOK {
 			out = append(out, "ordre    horodatages dans l'ordre des arbres : ouverture, séquences, clôture")
@@ -184,7 +187,7 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, exec pdfv.Execution) pdfv.BundleDoc {
 	doc := pdfv.BundleDoc{Campaign: b.CampaignID(), Exec: exec,
 		Lines: rep.Lines, LinesOK: rep.LinesOK, LinesKO: rep.LinesKO, Trees: rep.Trees, TreesOK: rep.TreesOK, TreesKO: rep.TreesKO,
-		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
+		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, TokensUntrusted: rep.TokensUntrusted, UntrustedSigners: rep.UntrustedSigners, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
 		ClosingChecked: b.Closing != nil, ClosingOK: rep.ClosingOK, Problems: rep.Problems, OK: rep.OK(),
 		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
 		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK, OriginalSHA256: rep.OriginalSHA256,

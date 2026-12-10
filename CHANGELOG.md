@@ -39,6 +39,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   d'essai, `--moa-group-keys fichier` (ou le réglage « Clés de groupe supplémentaires » de l'application) ajoute
   des clés, une par ligne en hexadécimal, suivie d'un nom si l'on veut ; le résumé, l'application et le
   procès-verbal disent alors que la clé a été ajoutée par l'opérateur et donnent son empreinte SHA-256.
+- **Autorité d'horodatage non reconnue** : quand la signature d'un jeton est valide mais que son signataire ne
+  relève pas d'une autorité reconnue par l'outil, le résumé, l'application et le procès-verbal le disent et nomment
+  le signataire, au lieu de compter le jeton parmi les jetons invalides sans autre précision. L'application explique
+  au-dessus des écarts ce que cela signifie et où ajouter le certificat d'une autorité d'essai.
 - **Journal de campagne** : chaque événement de `journal-campagne.csv` (`mailstone-notify/campaign-event/v1`) est
   recalculé et retrouvé dans son arbre ; les événements doivent se chaîner, numérotés sans trou, chacun portant la
   feuille du précédent. Un événement retiré, ajouté, déplacé ou modifié fait échouer la vérification. Une campagne

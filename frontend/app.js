@@ -351,7 +351,7 @@ function renderResult() {
     if (rep.ResultChecked) items.push(checkItem(rep.ResultOK, t('check.result.title'), rep.ResultOK ? t('check.result.ok', { n: fmtNum(rep.ResultRows) }) : t('check.result.ko')));
     else items.push(checkItem(null, t('check.result.title'), t('check.result.none')));
     items.push(checkItem(rep.TreesKO === 0, t('check.trees.title'), rep.TreesKO === 0 ? t('check.trees.ok', { n: fmtNum(rep.Trees) }) : t('check.trees.ko', { ko: fmtNum(rep.TreesKO), n: fmtNum(rep.Trees) })));
-    items.push(checkItem(rep.TokensKO === 0, t('check.tokens.title'), rep.TokensKO === 0 ? t('check.tokens.ok', { n: fmtNum(rep.Tokens) }) : t('check.tokens.ko', { ko: fmtNum(rep.TokensKO), n: fmtNum(rep.Tokens) })));
+    items.push(checkItem(rep.TokensKO === 0, t('check.tokens.title'), rep.TokensKO === 0 ? t('check.tokens.ok', { n: fmtNum(rep.Tokens) }) : tokensText(rep)));
     if (rep.Tokens > 0) items.push(checkItem(rep.TokenOrderOK, t('check.order.title'), rep.TokenOrderOK ? t('check.order.ok') : t('check.order.ko')));
     if (state.opened && state.opened.summary.Closing) items.push(checkItem(rep.ClosingOK, t('check.closing.title'), rep.ClosingOK ? t('check.closing.ok') : t('check.closing.ko')));
     else items.push(checkItem(null, t('check.closing.title'), t('check.closing.none')));
@@ -366,6 +366,8 @@ function renderResult() {
     $('checks').innerHTML = items.join('');
     const probs = rep.Problems || [];
     $('problems').hidden = !probs.length;
+    $('problems-explained').hidden = !rep.TokensUntrusted;
+    $('problems-explained').textContent = rep.TokensUntrusted ? t('problems.untrusted', { signers: (rep.UntrustedSigners || []).join(', ') }) : '';
     $('problems-list').innerHTML = probs.map((p) => `<li>${esc(p)}</li>`).join('');
     $('save-pv').hidden = false;
     $('goto-lines').hidden = false;
@@ -970,3 +972,13 @@ async function init() {
 }
 
 document.addEventListener('DOMContentLoaded', init);
+
+// tokensText says why tokens fail: an authority the tool does not recognise is
+// told apart from a token that is invalid or covers another root.
+function tokensText(rep) {
+    const untrusted = rep.TokensUntrusted || 0, other = rep.TokensKO - untrusted;
+    const parts = [];
+    if (untrusted) parts.push(t('check.tokens.untrusted', { ko: fmtNum(untrusted), n: fmtNum(rep.Tokens), signers: (rep.UntrustedSigners || []).join(', ') }));
+    if (other) parts.push(t('check.tokens.ko', { ko: fmtNum(other), n: fmtNum(rep.Tokens) }));
+    return parts.join(' ');
+}

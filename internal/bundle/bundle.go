@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -89,7 +90,12 @@ type Report struct {
 	Lines, LinesOK, LinesKO    int
 	Trees, TreesOK, TreesKO    int
 	Tokens, TokensOK, TokensKO int
-	Stellar, StellarOK         int
+	// TokensUntrusted counts, among TokensKO, the tokens whose signature
+	// holds but whose signer is not issued under a timestamping authority the
+	// verifier trusts; UntrustedSigners names those signers, once each.
+	TokensUntrusted    int
+	UntrustedSigners   []string
+	Stellar, StellarOK int
 	// Messages counts the lines that carry a message_hash, when the messages
 	// archive is at hand: rebuilt and matching, not matching, absent.
 	MessagesChecked                                  bool
@@ -565,6 +571,10 @@ func (b *Bundle) checkToken(ctx context.Context, t *Tree, tr *TreeResult, rep *R
 		// The signature holds, but the signer is not issued under a known
 		// timestamping authority: the token proves nothing to a third party.
 		rep.TokensKO++
+		rep.TokensUntrusted++
+		if !slices.Contains(rep.UntrustedSigners, res.Signer) {
+			rep.UntrustedSigners = append(rep.UntrustedSigners, res.Signer)
+		}
 		rep.problem("%s: token signer %q: %s", t.Name, res.Signer, res.ChainNote)
 		tr.TokenNote = "autorité non reconnue : " + res.ChainNote
 	default:
