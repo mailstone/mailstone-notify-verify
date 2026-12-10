@@ -90,6 +90,8 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 			state = "NON CONFORME"
 		}
 		out = append(out, fmt.Sprintf("codes    %d dépôts · %d événements de lecture · %d liens lus · %s", c.Deposits, c.Readings, c.LinksRead, state))
+		out = append(out, fmt.Sprintf("  · lecture par destinataire : %d ont lu leur lien, %d ne l'ont pas lu (sur %d) · %d tentatives refusées · %d liens révoqués par l'émetteur",
+			c.RecipientsRead, c.Recipients-c.RecipientsRead, c.Recipients, c.Refused, c.Revoked))
 		if c.ByContent["document"]+c.ByContent["both"] > 0 {
 			out = append(out, fmt.Sprintf("  · contenu des liens : %d code seul, %d document seul, %d code et document",
 				c.ByContent["code"], c.ByContent["document"], c.ByContent["both"]))
@@ -195,6 +197,7 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 	if c := rep.Codes; c != nil {
 		doc.CodesChecked, doc.CodesOK, doc.CodeDeposits, doc.CodeDepositsOK = true, c.OK, c.Deposits, c.DepositsOK
 		doc.CodeReadings, doc.CodeReadingsOK, doc.CodeLinksRead, doc.CodeJournalKey = c.Readings, c.ReadingsOK, c.LinksRead, c.JournalKey
+		doc.CodeRecipients, doc.CodeRecipientsRead, doc.CodeRefused, doc.CodeRevoked, doc.CodeRecipientsRenewed = c.Recipients, c.RecipientsRead, c.Refused, c.Revoked, c.RecipientsRenewed
 		doc.CodeRenewals, doc.CodeRenewalsOK, doc.CodeRenewalLines, doc.CodeRenewalLinesOK = c.Renewals, c.RenewalsOK, rep.RenewalLines, rep.RenewalLinesOK
 		doc.CodeGenerated, doc.CodeFingerprints, doc.CodeGroupKey = c.Generated, c.Fingerprints, c.GroupKey
 		doc.CodeGroupKnown, doc.CodeGroupAdded, doc.CodeGroupName = c.GroupKnown, c.GroupAdded, c.GroupName

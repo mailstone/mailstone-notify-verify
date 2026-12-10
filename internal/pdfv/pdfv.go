@@ -89,6 +89,10 @@ type BundleDoc struct {
 	CodesChecked, CodesOK                                      bool
 	CodeDeposits, CodeDepositsOK, CodeReadings, CodeReadingsOK int
 	CodeLinksRead                                              int
+	// By recipient: those who have a link, those who read it, those whose
+	// link was renewed; the attempts refused and the links revoked.
+	CodeRecipients, CodeRecipientsRead, CodeRecipientsRenewed int
+	CodeRefused, CodeRevoked                                  int
 	// Renewed links: the orders of renewal and the messages that carry the
 	// new links; then the events of the journal of the campaign.
 	CodeRenewals, CodeRenewalsOK, CodeRenewalLines, CodeRenewalLinesOK int
@@ -254,7 +258,7 @@ func WriteBundle(path string, b BundleDoc) error {
 	d.font("B", 16, navy)
 	pdf.CellFormat(0, 9, d.tr("Procès-verbal de vérification d'un relevé de preuve"), "", 1, "L", false, 0, "")
 	d.font("", 9, muted)
-	pdf.CellFormat(0, 5, d.tr(fmt.Sprintf("Campagne %s · %s %s · %s", b.Campaign, b.Exec.Tool, b.Exec.Version, b.Exec.Finished.Format("02/01/2006 15:04:05 MST"))), "", 1, "L", false, 0, "")
+	pdf.MultiCell(0, 4.6, d.tr(fmt.Sprintf("Campagne %s · %s %s · %s", b.Campaign, b.Exec.Tool, b.Exec.Version, b.Exec.Finished.Format("02/01/2006 15:04:05 MST"))), "", "L", false)
 	pdf.Ln(2)
 	if b.OK {
 		stellar := ""
@@ -285,6 +289,8 @@ func WriteBundle(path string, b BundleDoc) error {
 		d.row(w, []string{"Codes confidentiels, dépôts : feuilles recalculées, message de la ligne", n(b.CodeDeposits), n(b.CodeDepositsOK), n(b.CodeDeposits - b.CodeDepositsOK)}, b.CodeDeposits != b.CodeDepositsOK)
 		d.row(w, []string{fmt.Sprintf("Codes confidentiels, lectures : feuilles recalculées, événements signés par le service de lecture (%s liens lus)", n(b.CodeLinksRead)),
 			n(b.CodeReadings), n(b.CodeReadingsOK), n(b.CodeReadings - b.CodeReadingsOK)}, b.CodeReadings != b.CodeReadingsOK || !b.CodesOK)
+		d.row(w, []string{fmt.Sprintf("Codes confidentiels, lecture par destinataire : %s ont lu leur lien, %s ne l'ont pas lu ; %s tentatives refusées, %s liens révoqués par l'émetteur, %s destinataires au lien renouvelé",
+			n(b.CodeRecipientsRead), n(b.CodeRecipients-b.CodeRecipientsRead), n(b.CodeRefused), n(b.CodeRevoked), n(b.CodeRecipientsRenewed)), n(b.CodeRecipients), "", ""}, false)
 		if b.CodeRenewals > 0 {
 			d.row(w, []string{"Liens renouvelés, ordres : feuilles recalculées, ancien lien et dépôt du nouveau", n(b.CodeRenewals), n(b.CodeRenewalsOK), n(b.CodeRenewals - b.CodeRenewalsOK)}, b.CodeRenewals != b.CodeRenewalsOK)
 			d.row(w, []string{"Liens renouvelés, messages : feuilles recalculées", n(b.CodeRenewalLines), n(b.CodeRenewalLinesOK), n(b.CodeRenewalLines - b.CodeRenewalLinesOK)}, b.CodeRenewalLines != b.CodeRenewalLinesOK)
@@ -420,7 +426,7 @@ func WriteLine(path string, l LineDoc) error {
 	d.font("B", 16, navy)
 	pdf.CellFormat(0, 9, d.tr(title), "", 1, "L", false, 0, "")
 	d.font("", 9, muted)
-	pdf.CellFormat(0, 5, d.tr(fmt.Sprintf("Ligne %s · campagne %s · %s %s · %s", l.MsID, l.Campaign, l.Exec.Tool, l.Exec.Version, l.Exec.Finished.Format("02/01/2006 15:04:05 MST"))), "", 1, "L", false, 0, "")
+	pdf.MultiCell(0, 4.6, d.tr(fmt.Sprintf("Ligne %s · campagne %s · %s %s · %s", l.MsID, l.Campaign, l.Exec.Tool, l.Exec.Version, l.Exec.Finished.Format("02/01/2006 15:04:05 MST"))), "", "L", false)
 	pdf.Ln(2)
 	d.band(l.OK, l.Verdict)
 

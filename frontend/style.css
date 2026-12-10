@@ -249,6 +249,7 @@ pre.log { background: #0f172a; color: #e5e7eb; border-radius: var(--radius-sm); 
 /* Stats */
 .stats-row { display: flex; gap: 12px; flex-wrap: wrap; margin: 6px 0 12px; }
 .tile { flex: 1; min-width: 140px; background: var(--surface-elevated); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+.tile-break { flex-basis: 100%; height: 0; margin-top: -12px; }
 .tile .tile-n { font-size: 22px; font-weight: 700; }
 .tile .tile-l { color: var(--text-tertiary); font-size: 12.5px; }
 .tile.ok .tile-n { color: var(--success); }
@@ -322,6 +323,7 @@ body.print-preview #print-area { display: block; padding: 24px; background: #fff
 .print-sheet .checks { display: block; }
 .print-sheet .checks li { break-inside: avoid; page-break-inside: avoid; margin-bottom: 6pt; }
 .print-sheet .stats-row { display: block; }
+.print-sheet .tile-break { display: block; }
 .print-sheet .tile { display: inline-block; width: 31%; margin: 0 1% 6pt 0; vertical-align: top; }
 .print-sheet .tree-details, .print-sheet .btn { display: none !important; }
 .print-sheet .print-tech { width: 100%; border-collapse: collapse; font-size: 9pt; }

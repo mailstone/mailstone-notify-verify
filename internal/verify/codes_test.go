@@ -392,6 +392,17 @@ func TestRenewalAndCampaignJournalAreVerified(t *testing.T) {
 		rep.RenewalLines != 1 || rep.RenewalLinesOK != 1 || rep.Lines != 4 {
 		t.Fatalf("codes %+v, renewal lines %d/%d, lines %d", c, rep.RenewalLinesOK, rep.RenewalLines, rep.Lines)
 	}
+	// By recipient: four have a link, the two first read theirs; one attempt
+	// was refused, the link of the second was renewed, none was revoked.
+	if c.Recipients != 4 || c.RecipientsRead != 2 || c.Refused != 1 || c.RecipientsRenewed != 1 || c.Revoked != 0 {
+		t.Fatalf("by recipient: %+v", c)
+	}
+	if !strings.Contains(strings.Join(res.Summary, "\n"), "lecture par destinataire : 2 ont lu leur lien, 2 ne l'ont pas lu (sur 4) · 1 tentatives refusées") {
+		t.Fatalf("summary without the reading by recipient:\n%s", strings.Join(res.Summary, "\n"))
+	}
+	if res.Doc.CodeRecipients != 4 || res.Doc.CodeRecipientsRead != 2 {
+		t.Fatalf("procès-verbal, by recipient: %+v", res.Doc)
+	}
 	if rep.Messages != 5 || rep.MessagesOK != 5 {
 		t.Fatalf("messages %d/%d: the message of the renewed link is one of them", rep.MessagesOK, rep.Messages)
 	}

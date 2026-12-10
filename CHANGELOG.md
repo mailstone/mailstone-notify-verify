@@ -32,7 +32,9 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   « Preuve d'envoi, d'acheminement et de lecture » et porte ce compte rendu ; le dossier technique donne chaque
   feuille et l'événement du journal qui la fonde. Le message qui a porté un nouveau lien est reconstitué et comparé
   à son empreinte, comme celui de la ligne. Dans la recherche d'un destinataire, le statut dit aussi « lu » ou
-  « non lu ». Une ligne d'une campagne sans codes se vérifie comme avant.
+  « non lu ». Le résultat de la vérification d'une archive compte, par destinataire, ceux qui ont lu leur lien et
+  ceux qui ne l'ont pas lu, les tentatives refusées, les liens renouvelés et révoqués : tuiles sous « Résultat par
+  destinataire », ligne du résumé et ligne du procès-verbal. Une ligne d'une campagne sans codes se vérifie comme avant.
 - **Attestations de MOA Network** : pour un code créé par le réseau à l'ouverture du lien, la feuille de dépôt porte
   désormais l'identité que le réseau signe (`identity`) et `codes.json` la clé publique du groupe (`moa_group_key`).
   Quand l'émetteur fournit le fichier des attestations qu'il enregistre depuis son espace client

@@ -78,6 +78,13 @@ type CodesReport struct {
 	ByContent map[string]int
 	// LinksRead is the number of links whose code was handed over at least once.
 	LinksRead int
+	// By recipient, a renewed link counted with the line it renews:
+	// Recipients have a link, RecipientsRead had the content of one of
+	// their links handed over, RecipientsRenewed had their link renewed.
+	// Refused counts the attempts the reading service turned down, Revoked
+	// the links the issuer revoked without renewing them.
+	Recipients, RecipientsRead, RecipientsRenewed int
+	Refused, Revoked                              int
 	// JournalKey is the SHA-256 of the key that signs the journal, as read.
 	JournalKey string
 	// Codes produced by the network: Generated counts their links,
@@ -413,10 +420,32 @@ func (b *Bundle) checkCodes(rep *Report, messageHash, renewalHash map[string]str
 			problem("%s: journal event %d does not chain to event %d", CodesFile, seq, seq-1)
 		}
 	}
+	// A renewed link belongs to a message of its own, which the order of
+	// the renewal ties to the line of the recipient.
+	lineOf := map[string]string{}
+	for _, r := range renewals {
+		lineOf[r.newMs] = r.ms
+	}
+	has, read := map[string]bool{}, map[string]bool{}
 	for _, l := range links {
+		line := l.ms
+		if of, renewed := lineOf[line]; renewed {
+			line = of
+		}
+		has[line] = true
 		if l.reads > 0 {
 			cr.LinksRead++
+			read[line] = true
 		}
+	}
+	cr.Recipients, cr.RecipientsRead, cr.RecipientsRenewed = len(has), len(read), len(last)
+	for _, kind := range []string{"refused_consumed", "refused_proof", "locked", "refused_expired", "refused_revoked", "sms_refused", "sms_exhausted"} {
+		cr.Refused += cr.ByEvent[kind]
+	}
+	// A renewal revokes the link it replaces: the other revocations are the
+	// issuer withdrawing a link.
+	if cr.Revoked = cr.ByEvent["revoked"] - cr.Renewals; cr.Revoked < 0 {
+		cr.Revoked = 0
 	}
 	for _, id := range fingerprints {
 		if g := generated[id]; g != nil {

@@ -706,6 +706,18 @@ function renderStats() {
         <div class="tile"><div class="tile-n">${fmtNum(st.total)}</div><div class="tile-l">${esc(t('stats.total'))}</div></div>
         <div class="tile ok"><div class="tile-n">${fmtNum(st.delivered)}</div><div class="tile-l">${esc(t('stats.delivered'))}${esc(pct(st.delivered))}</div></div>
         <div class="tile ${st.notDelivered ? 'ko' : ''}"><div class="tile-n">${fmtNum(st.notDelivered)}</div><div class="tile-l">${esc(t('stats.notDelivered'))}${esc(pct(st.notDelivered))}</div></div>`;
+    // A campaign of confidential codes: who read their link, as verified.
+    const codes = state.outcome && state.outcome.report && state.outcome.report.Codes;
+    if (codes && codes.Recipients) {
+        const of = (n) => ' · ' + (100 * n / codes.Recipients).toFixed(1).replace('.', currentLang === 'fr' ? ',' : '.') + ' %';
+        const unread = codes.Recipients - codes.RecipientsRead;
+        $('stats-tiles').innerHTML += `
+        <div class="tile-break"></div>
+        <div class="tile ok"><div class="tile-n">${fmtNum(codes.RecipientsRead)}</div><div class="tile-l">${esc(t('stats.read'))}${esc(of(codes.RecipientsRead))}</div></div>
+        <div class="tile"><div class="tile-n">${fmtNum(unread)}</div><div class="tile-l">${esc(t('stats.unread'))}${esc(of(unread))}</div></div>
+        <div class="tile"><div class="tile-n">${fmtNum(codes.Refused)}</div><div class="tile-l">${esc(t('stats.refused'))}</div></div>
+        <div class="tile"><div class="tile-n">${fmtNum(codes.RecipientsRenewed)}</div><div class="tile-l">${esc(t('stats.renewed'))}${codes.Revoked ? ' · ' + esc(t('stats.revoked', { n: fmtNum(codes.Revoked) })) : ''}</div></div>`;
+    }
     $('stats-status').innerHTML = `<thead><tr><th>${esc(t('stats.byStatus'))}</th><th>${esc(t('stats.total'))}</th></tr></thead><tbody>` +
         (st.byStatus || []).map((x) => `<tr><td>${esc(x.status || '—')}</td><td>${fmtNum(x.count)}</td></tr>`).join('') + '</tbody>';
     const dom = (st.byDomain || []).slice(0, 12);
