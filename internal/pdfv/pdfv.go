@@ -270,17 +270,18 @@ func WriteBundle(path string, b BundleDoc) error {
 		// An archive may carry no Stellar anchor at all: saying "0 confirmed"
 		// would read as a failure.
 		if b.Exec.Stellar && b.Stellar > 0 {
-			stellar = fmt.Sprintf(", %d transactions Stellar confirmées", b.StellarOK)
+			stellar = ", " + q(b.StellarOK, "transaction Stellar confirmée", "transactions Stellar confirmées")
 		} else if b.Exec.Stellar {
 			stellar = ", aucun ancrage Stellar dans cette archive"
 		}
 		messages := ""
 		if b.MessagesChecked {
-			messages = fmt.Sprintf("%s messages reconstitués, ", n(b.MessagesOK))
+			messages = q(b.MessagesOK, "message reconstitué", "messages reconstitués") + ", "
 		}
-		d.band(true, fmt.Sprintf("CONFORME : %s%s lignes, %d arbres, %d jetons d'horodatage%s", messages, n(b.LinesOK), b.TreesOK, b.TokensOK, stellar))
+		d.band(true, "CONFORME : "+messages+q(b.LinesOK, "ligne", "lignes")+", "+q(b.TreesOK, "arbre", "arbres")+", "+q(b.TokensOK, "jeton d'horodatage", "jetons d'horodatage")+stellar)
 	} else {
-		d.band(false, fmt.Sprintf("NON CONFORME : %s lignes en échec, %s messages en échec ou absents, %d arbres en échec, %d jetons en échec, %d anomalies listées", n(b.LinesKO), n(b.MessagesKO+b.MessagesAbsent), b.TreesKO, b.TokensKO, len(b.Problems)))
+		d.band(false, "NON CONFORME : "+q(b.LinesKO, "ligne", "lignes")+" en échec, "+q(b.MessagesKO+b.MessagesAbsent, "message en échec ou absent", "messages en échec ou absents")+", "+
+			q(b.TreesKO, "arbre", "arbres")+" en échec, "+q(b.TokensKO, "jeton", "jetons")+" en échec, "+q(len(b.Problems), "anomalie listée", "anomalies listées"))
 	}
 
 	d.h2("Exécution")
@@ -317,7 +318,7 @@ func WriteBundle(path string, b BundleDoc) error {
 	}
 	var corrections []detail
 	if b.Corrections > 0 {
-		corrections = []detail{{text: fmt.Sprintf("Dont %s lignes corrigées par un événement postérieur, scellé à son tour.", n(b.Corrections))}}
+		corrections = []detail{{text: "Dont " + q(b.Corrections, "ligne corrigée", "lignes corrigées") + " par un événement postérieur, scellé à son tour."}}
 	}
 	d.check(state(b.LinesKO == 0), "Faits de chaque destinataire", "feuilles d'émission et d'acheminement recalculées, place dans l'arbre", corrections, [3]string{n(b.Lines), n(b.LinesOK), n(b.LinesKO)})
 	if b.ResultChecked {
@@ -329,15 +330,15 @@ func WriteBundle(path string, b BundleDoc) error {
 		d.group("Codes confidentiels")
 		d.check(state(b.CodeDeposits == b.CodeDepositsOK), "Dépôts des liens", "feuilles recalculées, message de la ligne", nil, num(b.CodeDeposits, b.CodeDepositsOK))
 		d.check(state(b.CodeReadings == b.CodeReadingsOK && b.CodesOK), "Événements de lecture", "feuilles recalculées, événements signés par le service de lecture",
-			[]detail{{text: fmt.Sprintf("%s liens lus.", n(b.CodeLinksRead))}}, num(b.CodeReadings, b.CodeReadingsOK))
+			[]detail{{text: q(b.CodeLinksRead, "lien lu", "liens lus") + "."}}, num(b.CodeReadings, b.CodeReadingsOK))
 		d.check(checkInfo, "Lecture par destinataire", "", []detail{
-			{text: fmt.Sprintf("%s ont lu leur lien, %s ne l'ont pas lu.", n(b.CodeRecipientsRead), n(b.CodeRecipients-b.CodeRecipientsRead))},
-			{text: fmt.Sprintf("%s tentatives refusées · %s liens révoqués par l'émetteur · %s destinataires au lien renouvelé.", n(b.CodeRefused), n(b.CodeRevoked), n(b.CodeRecipientsRenewed))},
+			{text: q(b.CodeRecipientsRead, "a lu son lien", "ont lu leur lien") + ", " + q(b.CodeRecipients-b.CodeRecipientsRead, "ne l'a pas lu", "ne l'ont pas lu") + "."},
+			{text: q(b.CodeRefused, "tentative refusée", "tentatives refusées") + " · " + q(b.CodeRevoked, "lien révoqué", "liens révoqués") + " par l'émetteur · " + q(b.CodeRecipientsRenewed, "destinataire", "destinataires") + " au lien renouvelé."},
 		}, [3]string{n(b.CodeRecipients), "", ""})
 		if b.SMSRequested+b.SMSSent+b.SMSConfirmed+b.SMSRefused+b.SMSFailed > 0 {
 			d.check(checkInfo, "Confirmation par SMS", "", []detail{
-				{text: fmt.Sprintf("%s codes de confirmation demandés, %s remis à l'opérateur de SMS, %s saisis et reconnus.", n(b.SMSRequested), n(b.SMSSent), n(b.SMSConfirmed))},
-				{text: fmt.Sprintf("%s saisies refusées (code incorrect, expiré ou épuisé) · %s envois échoués.", n(b.SMSRefused), n(b.SMSFailed))},
+				{text: q(b.SMSRequested, "code de confirmation demandé", "codes de confirmation demandés") + ", " + q(b.SMSSent, "remis", "remis") + " à l'opérateur de SMS, " + q(b.SMSConfirmed, "saisi et reconnu", "saisis et reconnus") + "."},
+				{text: q(b.SMSRefused, "saisie refusée", "saisies refusées") + " (code incorrect, expiré ou épuisé) · " + q(b.SMSFailed, "envoi échoué", "envois échoués") + "."},
 			}, [3]string{n(b.SMSRequested), "", ""})
 		}
 		if b.CodeRenewals > 0 {
@@ -359,7 +360,7 @@ func WriteBundle(path string, b BundleDoc) error {
 		if b.AttestationsChecked {
 			var more []detail
 			if b.AttestationsMissing > 0 {
-				more = append(more, detail{text: fmt.Sprintf("%s empreintes déposées ne figurent pas dans les fichiers fournis.", n(b.AttestationsMissing))})
+				more = append(more, detail{text: q(b.AttestationsMissing, "empreinte déposée ne figure pas", "empreintes déposées ne figurent pas") + " dans les fichiers fournis."})
 			} else {
 				more = append(more, detail{text: "Toutes les empreintes déposées sont couvertes."})
 			}
@@ -377,7 +378,7 @@ func WriteBundle(path string, b BundleDoc) error {
 	d.check(state(b.TreesKO == 0), "Arbres de preuve", "racines reconstruites, chaînage de l'un à l'autre", nil, [3]string{n(b.Trees), n(b.TreesOK), n(b.TreesKO)})
 	var untrusted []detail
 	if b.TokensUntrusted > 0 {
-		untrusted = []detail{{text: fmt.Sprintf("%s jetons signés par une autorité que l'outil ne reconnaît pas : %s.", n(b.TokensUntrusted), strings.Join(b.UntrustedSigners, ", "))}}
+		untrusted = []detail{{text: q(b.TokensUntrusted, "jeton signé", "jetons signés") + " par une autorité que l'outil ne reconnaît pas : " + strings.Join(b.UntrustedSigners, ", ") + "."}}
 	}
 	d.check(state(b.TokensKO == 0), "Jetons d'horodatage", "RFC 3161 : signature, racine couverte, autorité reconnue", untrusted, [3]string{n(b.Tokens), n(b.TokensOK), n(b.TokensKO)})
 	if b.Tokens > 0 {
@@ -996,6 +997,15 @@ func (d *doc) note(s string) {
 func (d *doc) font(style string, size float64, c [3]int) {
 	d.pdf.SetFont("Helvetica", style, size)
 	d.pdf.SetTextColor(c[0], c[1], c[2])
+}
+
+// q writes a count with its noun: the singular under two, as French has it
+// ("0 tentative refusée", "1 lien lu", "2 liens lus").
+func q(i int, one, many string) string {
+	if i < 2 {
+		return n(i) + " " + one
+	}
+	return n(i) + " " + many
 }
 
 // n and n64 format counts the French way, with a no-break space every three digits.
