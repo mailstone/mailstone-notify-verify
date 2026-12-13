@@ -36,6 +36,9 @@ type LineResult struct {
 	Row     bundle.Row
 	Leaves  []pdfv.Leaf
 	Message pdfv.MessageDoc
+	// SMS is the text of the line, for a campaign sent by SMS (Message is
+	// then empty: an SMS has no message file).
+	SMS *pdfv.SMSDoc
 	// Link is the account of the confidential link of the line, nil when
 	// the campaign carries no code.
 	Link     *pdfv.LinkDoc
@@ -91,21 +94,21 @@ func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOption
 	}
 	target := res.Row
 	used := map[string]bool{"preuve.csv": true, "trees.csv": true, "opening.json": true, "closing.json": true}
-	res.Message = w.lineMessage(res, "Message", target, opts.WriteEML, opts.EMLOut)
-	res.OK = res.OK && (res.Message.OK || !res.Message.Provided || !res.Message.Composed)
+	format := b.Format()
+	if format.SMS {
+		res.SMS = lineSMS(res, b, target)
+		res.OK = res.OK && res.SMS.OK
+	} else {
+		res.Message = w.lineMessage(res, "Message", target, opts.WriteEML, opts.EMLOut)
+		res.OK = res.OK && (res.Message.OK || !res.Message.Provided || !res.Message.Composed)
+	}
 	facts := map[string]string(target)
-	w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille d'émission", "emission", leafv.Emission, leafv.EmissionFields, facts, target["emission_leaf"], target["emission_tree"], target["emission_index"])
+	w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille d'émission", "emission", format.EmissionPrefix, format.EmissionFields, facts, target["emission_leaf"], target["emission_tree"], target["emission_index"])
 	if target["delivery_leaf"] != "" {
-		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille de remise", "delivery", leafv.Delivery, leafv.DeliveryFields, facts, target["delivery_leaf"], target["delivery_tree"], target["delivery_index"])
+		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille de remise", "delivery", format.DeliveryPrefix, format.DeliveryFields, facts, target["delivery_leaf"], target["delivery_tree"], target["delivery_index"])
 	}
 	if target["correction_leaf"] != "" {
-		m := map[string]string{}
-		for k, v := range target {
-			m[k] = v
-		}
-		m["delivery_status"], m["smtp_code"], m["smtp_response"], m["delivered_at"], m["try_count"], m["provider_event_id"] =
-			target["correction_status"], target["correction_smtp_code"], target["correction_smtp_response"], target["correction_delivered_at"], target["correction_try_count"], target["correction_event_id"]
-		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille corrective", "correction", leafv.Delivery, leafv.DeliveryFields, m, target["correction_leaf"], target["correction_tree"], target["correction_index"])
+		w.checkLeaf(ctx, res, used, horizon, opts.Options, "Feuille corrective", "correction", format.DeliveryPrefix, format.DeliveryFields, format.CorrectionFacts(target), target["correction_leaf"], target["correction_tree"], target["correction_index"])
 	}
 	if err := w.lineCodes(ctx, res, used, horizon, opts.Options); err != nil {
 		return nil, err
@@ -113,6 +116,9 @@ func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOption
 	res.Verdict = "Ligne conforme : feuilles recalculées, racines reconstruites, jetons valides"
 	if res.Message.Provided && res.Message.Composed {
 		res.Verdict = "Ligne conforme : message reconstitué et identique à son empreinte, feuilles recalculées, racines reconstruites, jetons valides"
+	}
+	if res.SMS != nil && res.SMS.Composed {
+		res.Verdict = "Ligne conforme : texte du SMS identique à son empreinte, feuilles recalculées, racines reconstruites, jetons valides"
 	}
 	if res.Link != nil {
 		res.Verdict += ", dépôt et lecture du lien confidentiel vérifiés"
@@ -128,7 +134,7 @@ func (w *Workspace) VerifyLine(ctx context.Context, msID string, opts LineOption
 	}
 	res.Finished = time.Now()
 	res.Doc = pdfv.LineDoc{MsID: msID, Campaign: target["campaign_id"], Exec: execution(w, res.Started, res.Finished, opts.Options, horizon),
-		Message: res.Message, Link: res.Link, Leaves: res.Leaves, Verdict: res.Verdict, OK: res.OK}
+		Message: res.Message, SMS: res.SMS, Link: res.Link, Leaves: res.Leaves, Verdict: res.Verdict, OK: res.OK}
 	for _, f := range files {
 		if used[f.Name] {
 			res.Doc.Files = append(res.Doc.Files, pdfv.FileRow{Name: f.Name, Size: f.Size, SHA256: f.SHA256})
@@ -212,6 +218,25 @@ func (w *Workspace) checkLeaf(ctx context.Context, res *LineResult, used map[str
 		res.say("  stellar     %s ledger %d · %s", t.StellarTx, t.StellarLedger, l.StellarOK)
 	}
 	res.Leaves = append(res.Leaves, l)
+}
+
+// lineSMS checks the text of a line sent by SMS against its emission leaf.
+func lineSMS(res *LineResult, b *bundle.Bundle, row bundle.Row) *pdfv.SMSDoc {
+	t := b.SMSTextOf(row)
+	doc := &pdfv.SMSDoc{Composed: t.Composed, Recipient: row["recipient_phone"], Sender: row["sender"], Text: t.Text, SHA256: t.SHA256,
+		Expected: t.Expected, Segments: t.Segments, Stated: t.Stated, OK: t.OK(), Problems: t.Problems}
+	res.say("Texte du SMS")
+	if !t.Composed {
+		res.say("  aucun texte : la ligne a été écartée avant l'envoi")
+	} else {
+		res.say("  texte       %q", t.Text)
+		res.say("  empreinte   %s  = text_hash %s", t.SHA256, mark(t.SHA256 == t.Expected))
+		res.say("  segments    %d recomptés · %s scellés · émetteur %s", t.Segments, t.Stated, row["sender"])
+	}
+	for _, p := range t.Problems {
+		res.say("  ✗ %s", p)
+	}
+	return doc
 }
 
 // lineMessage rebuilds the message of a line from the messages archive,

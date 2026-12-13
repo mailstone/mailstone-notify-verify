@@ -37,6 +37,24 @@ const (
 	CampaignEvent = "mailstone-notify/campaign-event/v1"
 )
 
+// Leaves of a campaign sent by SMS. A campaign has one channel: the prefix of
+// its opening leaf says which, and so which emission and delivery leaves its
+// lines bear.
+const (
+	SMSOpen     = "mailstone-notify/sms-open/v1"
+	SMSEmission = "mailstone-notify/sms-emission/v1"
+	SMSDelivery = "mailstone-notify/sms-delivery/v1"
+)
+
+// Field order of the leaves of a campaign sent by SMS.
+var (
+	SMSOpenFields     = []string{"campaign_id", "input_sha256", "text_sha256", "sender", "max_segments", "line_count", "created_at", "original_sha256"}
+	SMSEmissionFields = []string{"campaign_id", "ms_id", "recipient_phone", "customer_ref", "text_hash", "segments", "sender",
+		"submitted_at", "carrier", "carrier_ref", "carrier_response"}
+	SMSDeliveryFields = []string{"campaign_id", "ms_id", "recipient_phone", "emission_leaf", "delivery_status", "carrier_status",
+		"status_at", "carrier", "carrier_ref"}
+)
+
 // Field order of the two leaves of the codes.
 var (
 	SecretDepositFields = []string{"campaign_id", "ms_id", "recipient_email", "link_id", "content", "document_sha256", "sealed_sha256", "sealed_size",
@@ -88,6 +106,12 @@ func KnownFormat(prefix string) ([]string, bool) {
 		return SecretRenewalFields, true
 	case CampaignEvent:
 		return CampaignEventFields, true
+	case SMSOpen:
+		return SMSOpenFields, true
+	case SMSEmission:
+		return SMSEmissionFields, true
+	case SMSDelivery:
+		return SMSDeliveryFields, true
 	}
 	return nil, false
 }

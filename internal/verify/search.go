@@ -40,7 +40,7 @@ func (w *Workspace) FindLines(query string, limit int) ([]Hit, int, error) {
 	statusKey, recipientKey := "ms_statut", ""
 	if !fsx.Exists(w.FS, name) {
 		name = "preuve.csv"
-		statusKey, recipientKey = "delivery_status", "recipient_email"
+		statusKey, recipientKey = "delivery_status", w.recipientColumn()
 	}
 	c, err := openCSV(w.FS, name)
 	if err != nil {
@@ -48,7 +48,7 @@ func (w *Workspace) FindLines(query string, limit int) ([]Hit, int, error) {
 	}
 	defer c.close()
 	head, r := c.head, c.r
-	if recipientKey == "" {
+	if recipientKey == "" && !w.sms() {
 		for _, h := range head {
 			if l := strings.ToLower(h); strings.Contains(l, "mail") || strings.Contains(l, "courriel") {
 				recipientKey = h
@@ -88,7 +88,31 @@ func (w *Workspace) FindLines(query string, limit int) ([]Hit, int, error) {
 	if err := w.linkStates(hits); err != nil {
 		return hits, total, err
 	}
+	if recipientKey == "" && w.sms() {
+		if err := w.phones(hits); err != nil {
+			return hits, total, err
+		}
+	}
 	return hits, total, nil
+}
+
+// phones names the recipient of the lines found in the result file of a
+// campaign sent by SMS: the customer's column of numbers has any name, so
+// the number is read from preuve.csv, as the emission leaf seals it.
+func (w *Workspace) phones(hits []Hit) error {
+	if len(hits) == 0 || w.Bundle == nil {
+		return nil
+	}
+	at := make(map[string]int, len(hits))
+	for i, h := range hits {
+		at[h.MsID] = i
+	}
+	return w.Bundle.ForEachRow(func(r bundle.Row) error {
+		if i, ok := at[r["ms_id"]]; ok {
+			hits[i].Recipient = r["recipient_phone"]
+		}
+		return nil
+	})
 }
 
 // linkStates says, for the lines found, whether their confidential link was

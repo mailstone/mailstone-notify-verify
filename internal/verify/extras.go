@@ -51,19 +51,30 @@ type Stats struct {
 
 // deliveredLabels are the statuses that mean "accepted by the recipient's
 // server": the French label of resultat.csv, the code of preuve.csv.
-var deliveredLabels = map[string]bool{"Acheminé": true, "delivered": true}
+var deliveredLabels = map[string]bool{"Acheminé": true, "Remis": true, "delivered": true}
 
 // resultFile returns the file the statuses are read from, its status and
 // recipient columns.
 func (w *Workspace) resultFile() (name, statusKey, recipientKey string, err error) {
 	name, statusKey = "resultat.csv", "ms_statut"
 	if !fsx.Exists(w.FS, name) {
-		name, statusKey, recipientKey = "preuve.csv", "delivery_status", "recipient_email"
+		name, statusKey, recipientKey = "preuve.csv", "delivery_status", w.recipientColumn()
 	}
 	if !fsx.Exists(w.FS, name) {
 		return "", "", "", errors.New("ni resultat.csv ni preuve.csv")
 	}
 	return name, statusKey, recipientKey, nil
+}
+
+// sms says whether the deliverable is the one of a campaign sent by SMS.
+func (w *Workspace) sms() bool { return w.Bundle != nil && w.Bundle.SMS() }
+
+// recipientColumn is the column of preuve.csv that names the recipient.
+func (w *Workspace) recipientColumn() string {
+	if w.sms() {
+		return "recipient_phone"
+	}
+	return "recipient_email"
 }
 
 type csvFile struct {
@@ -128,6 +139,9 @@ func (w *Workspace) Stats() (*Stats, error) {
 	defer c.close()
 	si := c.column(statusKey, nil)
 	ri := c.column(recipientKey, mailColumn)
+	if w.sms() {
+		ri = -1 // a phone number has no mail domain to count by
+	}
 	st := &Stats{File: name}
 	byStatus := map[string]int{}
 	byDomain := map[string]*DomainCount{}
