@@ -147,6 +147,28 @@ func (b *Bundle) checkReceived(rep *Report) {
 	rep.ReceivedOK = len(rep.Problems) == before
 }
 
+// checkReceivedSMS compares the files of recu/ of a campaign sent by SMS
+// (the list and the text template) with what the opening leaf sealed. They
+// are in the proof archive itself: an SMS has no messages archive.
+func (b *Bundle) checkReceivedSMS(rep *Report) {
+	if !fsx.Exists(b.FS, ReceivedDir+"/input.csv") {
+		return
+	}
+	rep.ReceivedChecked = true
+	before := len(rep.Problems)
+	for _, c := range [][2]string{{"input.csv", "input_sha256"}, {"template.txt", "text_sha256"}} {
+		got, _, err := fsx.HashFile(b.FS, ReceivedDir+"/"+c[0])
+		if err != nil {
+			rep.problem("%s/%s: %v", ReceivedDir, c[0], err)
+			continue
+		}
+		if got != b.Opening.Facts[c[1]] {
+			rep.problem("%s/%s is not the file the opening leaf sealed (%s)", ReceivedDir, c[0], c[1])
+		}
+	}
+	rep.ReceivedOK = len(rep.Problems) == before
+}
+
 // piecesManifest recomputes the attachments manifest of the opening leaf
 // from pieces.csv: one "sha256<TAB>name<LF>" per attachment, sorted by hash.
 func (b *Bundle) piecesManifest() (string, error) {

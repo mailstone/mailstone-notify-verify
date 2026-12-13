@@ -63,7 +63,9 @@ func (r *BundleResult) DefaultProcesVerbalName() string {
 
 func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 	var out []string
-	if rep.MessagesChecked {
+	if rep.SMS {
+		out = append(out, fmt.Sprintf("textes   %d SMS · %d dont le texte est celui de la feuille d'émission (empreinte, segments, émetteur) · %d non conformes", rep.Texts, rep.TextsOK, rep.Texts-rep.TextsOK))
+	} else if rep.MessagesChecked {
 		out = append(out, fmt.Sprintf("messages %d reconstitués · %d conformes à leur ligne · %d non conformes · %d absents", rep.Messages, rep.MessagesOK, rep.MessagesKO, rep.MessagesAbsent))
 	} else {
 		out = append(out, "messages non fournis (archive des messages absente du dossier) : les empreintes message_hash sont prises telles quelles")
@@ -73,7 +75,11 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 		if !rep.ReceivedOK {
 			state = "NON CONFORMES à la feuille d'ouverture"
 		}
-		out = append(out, "reçus    fichiers de recu/ et pieces.csv "+state)
+		files := "fichiers de recu/ et pieces.csv "
+		if rep.SMS {
+			files = "liste et texte de recu/ "
+		}
+		out = append(out, "reçus    "+files+state)
 	}
 	if rep.OriginalSHA256 != "" {
 		out = append(out, "origine  empreinte du fichier d'origine scellée à l'ouverture : "+rep.OriginalSHA256,
@@ -193,6 +199,7 @@ func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, ex
 		Lines: rep.Lines, LinesOK: rep.LinesOK, LinesKO: rep.LinesKO, Trees: rep.Trees, TreesOK: rep.TreesOK, TreesKO: rep.TreesKO,
 		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, TokensUntrusted: rep.TokensUntrusted, UntrustedSigners: rep.UntrustedSigners, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
 		ClosingChecked: b.Closing != nil, ClosingOK: rep.ClosingOK, Problems: rep.Problems, OK: rep.OK(),
+		SMS: rep.SMS, Texts: rep.Texts, TextsOK: rep.TextsOK,
 		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
 		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK, OriginalSHA256: rep.OriginalSHA256,
 		ResultChecked: rep.ResultChecked, ResultOK: rep.ResultOK, ResultRows: rep.ResultRows, Corrections: rep.Corrections, TokenOrderOK: rep.TokenOrderOK}

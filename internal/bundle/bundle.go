@@ -121,6 +121,12 @@ type Report struct {
 	Seal      *sealv.Result
 	SealFiles int
 	SealOK    bool
+	// SMS says the campaign was sent by SMS: no message file, the text of
+	// each SMS is in preuve.csv. Texts counts the lines that carry a text,
+	// TextsOK those whose text is the one the emission leaf seals, in the
+	// segments it states.
+	SMS            bool
+	Texts, TextsOK int
 	// Corrections counts the lines whose outcome was corrected by a later
 	// event (a refusal then a delivery, both sealed).
 	Corrections int
@@ -282,49 +288,42 @@ func (b *Bundle) forEachRowOf(name string, fn func(Row) error) error {
 // It returns the problems found (none when the row is consistent).
 func (b *Bundle) CheckRow(row Row) []string {
 	var probs []string
-	em := leafv.FromMap(leafv.Emission, leafv.EmissionFields, row)
+	f := b.Format()
+	em := leafv.FromMap(f.EmissionPrefix, f.EmissionFields, row)
 	if em != row["emission_leaf"] {
 		probs = append(probs, "emission leaf differs from the recomputation")
 	}
 	b.place(row["emission_tree"], row["emission_index"], row["emission_leaf"], &probs)
 	if row["delivery_leaf"] != "" {
-		de := leafv.FromMap(leafv.Delivery, leafv.DeliveryFields, row)
+		de := leafv.FromMap(f.DeliveryPrefix, f.DeliveryFields, row)
 		if de != row["delivery_leaf"] {
 			probs = append(probs, "delivery leaf differs from the recomputation")
 		}
 		b.place(row["delivery_tree"], row["delivery_index"], row["delivery_leaf"], &probs)
 	}
 	if row["correction_leaf"] != "" {
-		co := leafv.FromMap(leafv.Delivery, leafv.DeliveryFields, correctionFacts(row))
+		co := leafv.FromMap(f.DeliveryPrefix, f.DeliveryFields, f.CorrectionFacts(row))
 		if co != row["correction_leaf"] {
 			probs = append(probs, "correction leaf differs from the recomputation")
 		}
 		b.place(row["correction_tree"], row["correction_index"], row["correction_leaf"], &probs)
 	}
+	if f.SMS {
+		probs = append(probs, b.SMSTextOf(row).Problems...)
+	}
 	return probs
 }
 
-// correctionFacts returns the row with the correction's outcome in place of the
-// first delivery's, under the names the delivery leaf hashes (see
-// leafv.DeliveryFields: only delivery_status carries the "delivery_" prefix;
-// smtp_code, smtp_response, delivered_at, try_count and provider_event_id do
-// not). Until 12/11/2026 the copy used "delivery_"+name for all of them, so
-// the recomputation silently kept the first delivery's values: it only matched
-// when the correction repeated them, and failed on the first correction whose
-// code, response or time differed.
-func correctionFacts(row Row) Row {
-	m := Row{}
-	for k, v := range row {
-		m[k] = v
-	}
-	m["delivery_status"] = row["correction_status"]
-	m["smtp_code"] = row["correction_smtp_code"]
-	m["smtp_response"] = row["correction_smtp_response"]
-	m["delivered_at"] = row["correction_delivered_at"]
-	m["try_count"] = row["correction_try_count"]
-	m["provider_event_id"] = row["correction_event_id"]
-	return m
-}
+// correctionFacts returns the row of a campaign sent by email with the
+// correction's outcome in place of the first delivery's, under the names the
+// delivery leaf hashes (see leafv.DeliveryFields: only delivery_status
+// carries the "delivery_" prefix; smtp_code, smtp_response, delivered_at,
+// try_count and provider_event_id do not). Until 12/11/2026 the copy used
+// "delivery_"+name for all of them, so the recomputation silently kept the
+// first delivery's values: it only matched when the correction repeated
+// them, and failed on the first correction whose code, response or time
+// differed.
+func correctionFacts(row Row) Row { return emailFormat.CorrectionFacts(row) }
 
 func (b *Bundle) place(tree, index, hash string, probs *[]string) {
 	if tree == "" {
@@ -391,7 +390,8 @@ func (b *Bundle) LeavesOf(t *Tree) ([]string, error) {
 
 // Verify runs every check and returns the report.
 func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, progress func(string)) (*Report, error) {
-	rep := &Report{MessagesChecked: b.Messages != nil}
+	format := b.Format()
+	rep := &Report{MessagesChecked: b.Messages != nil && !format.SMS, SMS: format.SMS}
 	facts := map[string]provenFact{}
 	withCodes := fsx.Exists(b.FS, CodesFile)
 	messageHash := map[string]string{}
@@ -423,7 +423,13 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 	}
 	err := b.ForEachRow(func(row Row) error {
 		rep.Lines++
-		facts[row["ms_id"]] = factOf(row)
+		facts[row["ms_id"]] = format.factOf(row)
+		if format.SMS && row["text_hash"] != "" {
+			rep.Texts++
+			if b.SMSTextOf(row).OK() {
+				rep.TextsOK++
+			}
+		}
 		if withCodes {
 			messageHash[row["ms_id"]] = row["message_hash"]
 		}
@@ -521,7 +527,10 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 	if fsx.Exists(b.FS, "rapport.pdf") {
 		b.checkSeal(rep)
 	}
-	if b.Messages != nil {
+	switch {
+	case format.SMS:
+		b.checkReceivedSMS(rep)
+	case b.Messages != nil:
 		b.checkReceived(rep)
 	}
 	return rep, nil
@@ -665,7 +674,7 @@ func (b *Bundle) checkFormats(rep *Report) {
 	}
 	if b.Opening != nil {
 		rep.OpeningFormat = b.Opening.Prefix
-		if check("opening.json", b.Opening, leafv.Open, leafv.OpenV2) && b.Opening.Prefix == leafv.OpenV2 {
+		if check("opening.json", b.Opening, leafv.Open, leafv.OpenV2, leafv.SMSOpen) && b.Opening.Prefix != leafv.Open {
 			orig := b.Opening.Facts["original_sha256"]
 			switch {
 			case orig == "":

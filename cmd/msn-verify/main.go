@@ -76,6 +76,10 @@ named by --messages. With them, every message is rebuilt and its SHA-256
 compared with message_hash; "line" also writes the exact message
 (msn-verify-<ms_id>-<date>.eml, or the file named by --eml).
 
+A campaign sent by SMS has no message file: the text of each SMS is in
+preuve.csv; its SHA-256 is compared with text_hash and its segments are
+recounted (GSM 03.38).
+
 For codes produced by MOA Network, "bundle" also checks the attestation of
 the network on each verification fingerprint, when the issuer gives the file
 of attestations they saved from their customer area: it is read from the

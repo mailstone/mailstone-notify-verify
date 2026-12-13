@@ -39,18 +39,32 @@ const NotSentLabel = "Non envoyé"
 type provenFact struct {
 	code string // "" when the line was never emitted
 	at   string // RFC 3339, the final fact's time
+	// segments is what the emission leaf of an SMS states ("" for an email).
+	segments string
 }
 
-func factOf(row Row) provenFact {
+func (f Format) factOf(row Row) provenFact {
+	p := provenFact{}
 	switch {
 	case row["correction_leaf"] != "":
-		return provenFact{row["correction_status"], row["correction_delivered_at"]}
+		p = provenFact{code: row["correction_status"], at: f.CorrectionAt(row)}
 	case row["delivery_leaf"] != "":
-		return provenFact{row["delivery_status"], row["delivered_at"]}
+		p = provenFact{code: row["delivery_status"], at: row[f.StatusAt]}
 	case row["emission_leaf"] != "":
-		return provenFact{"submitted", row["submitted_at"]}
+		p = provenFact{code: "submitted", at: row["submitted_at"]}
 	}
-	return provenFact{}
+	if f.SMS {
+		p.segments = row["segments"]
+	}
+	return p
+}
+
+// labels are the statuses of resultat.csv for the channel of the campaign.
+func (f Format) labels() map[string]string {
+	if f.SMS {
+		return SMSStatusLabels
+	}
+	return StatusLabels
 }
 
 // sniffDelimiter guesses the separator of the result file, which keeps the
@@ -133,6 +147,8 @@ func (b *Bundle) checkResult(rep *Report, facts map[string]provenFact) {
 		}
 		return ""
 	}
+	labels := b.Format().labels()
+	_, withSegments := col["ms_segments"]
 	seen := map[string]bool{}
 	mismatches := 0
 	report := func(format string, a ...any) {
@@ -172,11 +188,18 @@ func (b *Bundle) checkResult(rep *Report, facts map[string]provenFact) {
 			// Emitted, no answer recorded: the result file states a waiting
 			// or timed-out status; no label to enforce.
 		default:
-			if want, known := StatusLabels[p.code]; known && status != want {
+			if want, known := labels[p.code]; known && status != want {
 				report("resultat.csv: ligne %s au statut %q, les faits prouvés établissent %q (%s)", id, status, want, p.code)
 			}
 			if date != "" && p.at != "" && !sameInstant(date, p.at) {
 				report("resultat.csv: ligne %s datée %q, le fait prouvé est du %s", id, date, p.at)
+			}
+		}
+		// The segments the customer is billed are the ones the emission leaf
+		// seals; a line set aside before sending states none.
+		if withSegments && p.segments != "" {
+			if got := strings.TrimSpace(get(rec, "ms_segments")); got != p.segments && !(got == "" && p.segments == "0") {
+				report("resultat.csv: ligne %s à %q segment(s), la feuille d'émission en scelle %s", id, got, p.segments)
 			}
 		}
 	}

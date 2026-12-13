@@ -72,7 +72,11 @@ type BundleDoc struct {
 	ClosingChecked, ClosingOK bool
 	// Messages: the lines that carry a message, when the messages archive
 	// was at hand (MessagesChecked); Received: the files of recu/.
-	MessagesChecked                                  bool
+	MessagesChecked bool
+	// SMS: the campaign was sent by SMS; Texts counts the lines that carry a
+	// text, TextsOK those whose text is the one their emission leaf seals.
+	SMS                                              bool
+	Texts, TextsOK                                   int
 	Messages, MessagesOK, MessagesKO, MessagesAbsent int
 	ReceivedChecked, ReceivedOK                      bool
 	// OriginalSHA256: the fingerprint of the customer's original file, when
@@ -210,11 +214,28 @@ type LinkDoc struct {
 	OK       bool
 }
 
+// SMSDoc is what was found about the text of a line sent by SMS.
+type SMSDoc struct {
+	Composed  bool // false: the line was set aside before sending
+	Recipient string
+	Sender    string
+	Text      string
+	SHA256    string // of the text
+	Expected  string // text_hash of the emission leaf
+	Segments  int    // recounted
+	Stated    string // segments of the emission leaf
+	OK        bool
+	Problems  []string
+}
+
 // LineDoc is the content of the proof document of one line.
 type LineDoc struct {
 	MsID, Campaign string
 	Exec           Execution
 	Message        MessageDoc
+	// SMS is set for a line of a campaign sent by SMS, which has no message
+	// file: Message is then empty.
+	SMS *SMSDoc
 	// Link is set for a line of a campaign of confidential codes.
 	Link    *LinkDoc
 	Leaves  []Leaf
@@ -278,9 +299,16 @@ func WriteBundle(path string, b BundleDoc) error {
 		if b.MessagesChecked {
 			messages = q(b.MessagesOK, "message reconstitué", "messages reconstitués") + ", "
 		}
+		if b.SMS {
+			messages = q(b.TextsOK, "texte de SMS vérifié", "textes de SMS vérifiés") + ", "
+		}
 		d.band(true, "CONFORME : "+messages+q(b.LinesOK, "ligne", "lignes")+", "+q(b.TreesOK, "arbre", "arbres")+", "+q(b.TokensOK, "jeton d'horodatage", "jetons d'horodatage")+stellar)
 	} else {
-		d.band(false, "NON CONFORME : "+q(b.LinesKO, "ligne", "lignes")+" en échec, "+q(b.MessagesKO+b.MessagesAbsent, "message en échec ou absent", "messages en échec ou absents")+", "+
+		messages := q(b.MessagesKO+b.MessagesAbsent, "message en échec ou absent", "messages en échec ou absents")
+		if b.SMS {
+			messages = q(b.Texts-b.TextsOK, "texte de SMS en échec", "textes de SMS en échec")
+		}
+		d.band(false, "NON CONFORME : "+q(b.LinesKO, "ligne", "lignes")+" en échec, "+messages+", "+
 			q(b.TreesKO, "arbre", "arbres")+" en échec, "+q(b.TokensKO, "jeton", "jetons")+" en échec, "+q(len(b.Problems), "anomalie listée", "anomalies listées"))
 	}
 
@@ -304,14 +332,20 @@ func WriteBundle(path string, b BundleDoc) error {
 	}
 
 	d.group("Messages et destinataires")
-	if b.MessagesChecked {
+	if b.SMS {
+		d.check(state(b.Texts == b.TextsOK), "Textes des SMS", "empreinte du texte = text_hash, segments recomptés, émetteur", nil, num(b.Texts, b.TextsOK))
+	} else if b.MessagesChecked {
 		d.check(state(b.MessagesKO+b.MessagesAbsent == 0), "Messages", "reconstitués octet pour octet, empreinte = message_hash, destinataire, pièces", nil,
 			[3]string{n(b.Messages), n(b.MessagesOK), n(b.MessagesKO + b.MessagesAbsent)})
 	} else {
 		d.check(checkNone, "Messages", "", []detail{{text: "Archive des messages non fournie : contrôle non fait."}}, [3]string{})
 	}
 	if b.ReceivedChecked {
-		d.check(state(b.ReceivedOK), "Fichiers reçus du client", "recu/ et pieces.csv contre la feuille d'ouverture", nil, word(b.ReceivedOK, "vérifiés"))
+		what := "recu/ et pieces.csv contre la feuille d'ouverture"
+		if b.SMS {
+			what = "liste et texte de recu/ contre la feuille d'ouverture"
+		}
+		d.check(state(b.ReceivedOK), "Fichiers reçus du client", what, nil, word(b.ReceivedOK, "vérifiés"))
 	}
 	if b.OriginalSHA256 != "" {
 		d.check(checkInfo, "Fichier d'origine du client", "empreinte scellée à l'ouverture, à comparer avec celle du fichier d'origine", []detail{{text: b.OriginalSHA256, mono: true}}, [3]string{"", "relevée", ""})
@@ -320,7 +354,11 @@ func WriteBundle(path string, b BundleDoc) error {
 	if b.Corrections > 0 {
 		corrections = []detail{{text: "Dont " + q(b.Corrections, "ligne corrigée", "lignes corrigées") + " par un événement postérieur, scellé à son tour."}}
 	}
-	d.check(state(b.LinesKO == 0), "Faits de chaque destinataire", "feuilles d'émission et d'acheminement recalculées, place dans l'arbre", corrections, [3]string{n(b.Lines), n(b.LinesOK), n(b.LinesKO)})
+	leaves := "feuilles d'émission et d'acheminement recalculées, place dans l'arbre"
+	if b.SMS {
+		leaves = "feuilles d'émission et de remise recalculées, place dans l'arbre"
+	}
+	d.check(state(b.LinesKO == 0), "Faits de chaque destinataire", leaves, corrections, [3]string{n(b.Lines), n(b.LinesOK), n(b.LinesKO)})
 	if b.ResultChecked {
 		d.check(state(b.ResultOK), "Fichier de résultat", "statut et date de chaque ligne conformes aux faits prouvés, lignes annoncées au complet", nil,
 			[3]string{n(b.ResultRows), word(b.ResultOK, "conforme")[1], ""})
@@ -446,7 +484,9 @@ func WriteBundle(path string, b BundleDoc) error {
 // WriteLine renders the proof document of one line.
 func WriteLine(path string, l LineDoc) error {
 	title := "Preuve d'envoi et d'acheminement"
-	if l.Link != nil {
+	if l.SMS != nil {
+		title = "Preuve d'envoi et de remise d'un SMS"
+	} else if l.Link != nil {
 		title = "Preuve d'envoi, d'acheminement et de lecture"
 	}
 	d := newDoc("msn-verify · " + strings.ToLower(title[:1]) + title[1:] + " · " + l.MsID)
@@ -461,8 +501,13 @@ func WriteLine(path string, l LineDoc) error {
 	d.h2("Exécution")
 	d.execution(l.Exec)
 
-	d.h2("Message")
-	d.message(l.Message)
+	if l.SMS != nil {
+		d.h2("Texte du SMS")
+		d.sms(*l.SMS)
+	} else {
+		d.h2("Message")
+		d.message(l.Message)
+	}
 	if l.Link != nil {
 		for _, m := range l.Link.Messages {
 			d.h2("Message du nouveau lien · " + m.MsID)
@@ -531,6 +576,27 @@ func (d *doc) message(m MessageDoc) {
 	pdf.Ln(2)
 }
 
+// sms writes what the verification of the text of an SMS found.
+func (d *doc) sms(m SMSDoc) {
+	d.kv("destinataire", m.Recipient)
+	d.kv("émetteur affiché", m.Sender)
+	if !m.Composed {
+		d.kv("texte", "aucun : la ligne a été écartée avant l'envoi, rien n'a été remis au prestataire SMS")
+		d.pdf.Ln(2)
+		return
+	}
+	d.kv("texte remis au prestataire SMS", m.Text)
+	d.kv("SHA-256 du texte", m.SHA256)
+	d.kv("text_hash (feuille d'émission)", m.Expected)
+	d.kv("empreinte identique", yesno(m.SHA256 == m.Expected))
+	d.kv("segments recomptés · scellés", fmt.Sprintf("%d · %s", m.Segments, m.Stated))
+	d.kv("texte conforme à la ligne", yesno(m.OK))
+	for _, p := range m.Problems {
+		d.kv("écart", p)
+	}
+	d.pdf.Ln(2)
+}
+
 // closeLine ends the proof document of a line: the files used, the notes.
 func (d *doc) closeLine(path string, l LineDoc) error {
 	pdf := d.pdf
@@ -541,7 +607,12 @@ func (d *doc) closeLine(path string, l LineDoc) error {
 			"et sa signature Ed25519 vérifiée avec la clé publiée dans codes.json. Une lecture est la remise du contenu à la personne qui a ouvert le lien : " +
 			"la preuve porte sur cette remise et sur son instant, pas sur l'identité de la personne.")
 	}
-	d.note("Le message est reconstitué depuis l'archive des messages ; son SHA-256 est le champ message_hash de la feuille d'émission. " +
+	about := "Le message est reconstitué depuis l'archive des messages ; son SHA-256 est le champ message_hash de la feuille d'émission. "
+	if l.SMS != nil {
+		about = "Le texte du SMS est celui de preuve.csv, tel qu'il a été remis au prestataire SMS ; son SHA-256 est le champ text_hash de la feuille d'émission, " +
+			"et ses segments sont recomptés dans l'alphabet GSM 03.38. « Remis » rapporte ce que l'opérateur du destinataire a déclaré ; la preuve ne dit rien de la lecture du SMS. "
+	}
+	d.note(about +
 		"Chaque feuille est le SHA-256 de son préfixe et de ses champs séparés par un saut de ligne ; la racine se reconstruit par SHA-256(gauche || droite) " +
 		"le long du chemin ; le jeton RFC 3161 horodate la racine ; la transaction Stellar la porte en mémo. Tout se recalcule sans dépendre de l'émetteur de la campagne ni de son opérateur. " +
 		"Ce document est écrit par msn-verify à la fin de son exécution et ne porte aucun cachet.")

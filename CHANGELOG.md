@@ -4,6 +4,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+## [1.2.0] — 2026-12-13
+
 ### Ajouté
 
 - **Campagnes de codes et de documents confidentiels** : quand l'archive contient `codes.csv` et `codes.json`,
@@ -18,6 +20,19 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
   échéance ; chaque ligne émise a son dépôt. Le résumé, l'application et le procès-verbal comptent les dépôts,
   les événements par nature et les liens lus, et donnent l'empreinte de la clé du journal. Un dossier sans
   codes se vérifie comme avant.
+- **Campagnes par SMS** : une archive dont la feuille d'ouverture porte le préfixe `mailstone-notify/sms-open/v1`
+  est celle d'une campagne envoyée par SMS. Ses lignes portent les feuilles `mailstone-notify/sms-emission/v1` et
+  `mailstone-notify/sms-delivery/v1`, recalculées et retrouvées dans leurs arbres comme celles d'un courriel. Un
+  SMS n'a pas de fichier de message : son texte est dans `preuve.csv` (colonne `text`). L'outil vérifie que le
+  SHA-256 de ce texte est le `text_hash` de la feuille d'émission, recompte ses segments dans l'alphabet
+  GSM 03.38 (160 unités pour un segment, 153 par segment au-delà, deux unités pour un caractère de la table
+  d'extension) et les compare aux segments scellés, au plafond de la feuille d'ouverture (`max_segments`) et à
+  la colonne `ms_segments` du fichier de résultat ; l'émetteur affiché est celui de l'ouverture. La liste et le
+  texte de `recu/` sont comparés à la feuille d'ouverture. Le fichier de résultat se lit avec les statuts d'un
+  SMS (« Remis », « Non remis », « Non remis dans le délai », « Sans statut de l'opérateur », « Refusé par le
+  prestataire SMS », « Non envoyé »). La preuve d'une ligne, son dossier technique, la recherche, les
+  statistiques et le procès-verbal parlent du numéro, du texte et de la remise. « Remis » rapporte ce que
+  l'opérateur du destinataire a déclaré ; la preuve ne dit rien de la lecture du SMS.
 - **Empreintes reçues par l'émetteur** (codes créés par le réseau) : contrôle facultatif, à part de la liste des
   contrôles de l'archive. L'application ne cherche plus de fichier à côté de l'archive : l'émetteur dépose dans
   la fenêtre, ou choisit, le fichier d'empreintes (CSV) récupéré dans son espace client, ou le fichier des

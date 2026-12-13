@@ -35,7 +35,14 @@ function fmtBytes(n) {
 }
 function fmtDuration(ms) { return ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'; }
 function short(h, n) { n = n || 16; return h && h.length > n ? h.slice(0, n) + '…' : (h || ''); }
+// isSMS says whether the open archive is the one of a campaign sent by SMS.
+function isSMS() { return !!(state.opened && state.opened.summary && state.opened.summary.SMS); }
 function statusLabel(s) {
+    if (isSMS()) {
+        const sfr = { delivered: 'Remis', undelivered: 'Non remis', expired: 'Non remis dans le délai', unknown: 'Sans statut de l\'opérateur', rejected: 'Refusé par le prestataire SMS', not_sent: 'Non envoyé' };
+        const sen = { delivered: 'Delivered to the phone', undelivered: 'Not delivered', expired: 'Not delivered in time', unknown: 'No status from the operator', rejected: 'Refused by the SMS carrier', not_sent: 'Not sent' };
+        return (currentLang === 'fr' ? sfr : sen)[s] || s || '—';
+    }
     const fr = { delivered: 'Acheminé', mailbox_not_found: 'Adresse inconnue', mailbox_full: 'Boîte pleine', dropped: 'Refusé par le serveur du destinataire', spam: 'Classé indésirable', blocklisted: 'Bloqué : adresse déjà en échec', relay_refused: 'Refusé par le relais', expired: 'Non remis dans le délai', no_answer: 'Sans réponse du serveur' };
     const en = { delivered: 'Delivered', mailbox_not_found: 'Unknown address', mailbox_full: 'Mailbox full', dropped: 'Refused by the recipient\'s server', spam: 'Classified as spam', blocklisted: 'Blocked: address already failing', relay_refused: 'Refused by the relay', expired: 'Not delivered in time', no_answer: 'No answer from the server' };
     const m = currentLang === 'fr' ? fr : en;
@@ -237,7 +244,8 @@ function renderOpened() {
         facts.push([t('opened.closed'), cl ? esc(fmtDate(cl.closed_at)) : `<span class="muted">${esc(t('opened.notClosed'))}</span>`]);
         const by = s.TreesByStage || {};
         facts.push([t('opened.trees'), fmtNum(s.Trees) + (document.body.classList.contains('advanced') ? ` <span class="muted">(${Object.keys(by).map((k) => k + ' ' + by[k]).join(', ')})</span>` : '')]);
-        facts.push([t('opened.messages'), esc(s.MessagesProvided ? t('opened.messagesYes') : t('opened.messagesNo'))]);
+        if (s.SMS) facts.push([t('opened.channel'), esc(t('opened.channelSMS'))]);
+        else facts.push([t('opened.messages'), esc(s.MessagesProvided ? t('opened.messagesYes') : t('opened.messagesNo'))]);
         if (s.Network) facts.push([t('opened.network'), esc(s.Network)]);
     } else {
         facts.push([t('opened.kind'), esc(t('opened.synthText'))]);
@@ -339,13 +347,16 @@ function renderResult() {
     const rep = r.report || {};
     verdictBand('verdict', r.ok, r.ok ? t('result.ok.title') : t('result.ko.title'), (r.ok ? t('result.ok.text') : t('result.ko.text')) + ' ' + t('result.duration', { s: fmtDuration(r.durationMs) }));
     const items = [];
-    if (rep.MessagesChecked) {
+    if (rep.SMS) {
+        const ok = rep.Texts === rep.TextsOK;
+        items.push(checkItem(ok, t('check.sms.title'), ok ? t('check.sms.ok', { n: fmtNum(rep.Texts) }) : t('check.sms.ko', { ko: fmtNum(rep.Texts - rep.TextsOK), n: fmtNum(rep.Texts) })));
+    } else if (rep.MessagesChecked) {
         const ok = rep.MessagesKO === 0 && rep.MessagesAbsent === 0;
         items.push(checkItem(ok, t('check.messages.title'), ok ? t('check.messages.ok', { n: fmtNum(rep.Messages) }) : t('check.messages.ko', { ko: fmtNum(rep.MessagesKO), absent: fmtNum(rep.MessagesAbsent) })));
     } else {
         items.push(checkItem(null, t('check.messages.title'), t('check.messages.absent')));
     }
-    if (rep.ReceivedChecked) items.push(checkItem(rep.ReceivedOK, t('check.received.title'), rep.ReceivedOK ? t('check.received.ok') : t('check.received.ko')));
+    if (rep.ReceivedChecked) items.push(checkItem(rep.ReceivedOK, t('check.received.title'), rep.ReceivedOK ? t(rep.SMS ? 'check.received.okSMS' : 'check.received.ok') : t('check.received.ko')));
     if (rep.OriginalSHA256) items.push(checkItem(null, t('check.original.title'), t('check.original.text'), '', `<div class="mono">${esc(rep.OriginalSHA256)}</div>`));
     const linesText = (rep.LinesKO === 0 ? t('check.lines.ok', { n: fmtNum(rep.Lines) }) : t('check.lines.ko', { ko: fmtNum(rep.LinesKO), n: fmtNum(rep.Lines) })) + (rep.Corrections ? ' ' + t('check.lines.corrections', { n: fmtNum(rep.Corrections) }) : '');
     items.push(checkItem(rep.LinesKO === 0, t('check.lines.title'), linesText));
@@ -527,12 +538,18 @@ function renderLine() {
     const r = state.line;
     if (!r) return;
     const row = r.row || {};
-    $('line-title').textContent = `${r.msId}${row.recipient_email ? ' · ' + row.recipient_email : ''}`;
+    const recipient = row.recipient_email || row.recipient_phone || '';
+    $('line-title').textContent = `${r.msId}${recipient ? ' · ' + recipient : ''}`;
     $('line-duration').textContent = t('result.duration', { s: fmtDuration(r.durationMs) });
     verdictBand('line-verdict', r.ok, r.ok ? t('lines.ok.title') : t('lines.ko.title'), r.ok ? t('lines.ok.text') : t('lines.ko.text'));
     const items = [];
     const m = r.message || {};
-    if (!m.Composed) items.push(checkItem(null, t('line.message.title'), t('line.message.none')));
+    const sms = r.sms;
+    if (sms) {
+        if (!sms.Composed) items.push(checkItem(null, t('line.sms.title'), t('line.sms.none')));
+        else items.push(checkItem(sms.OK, t('line.sms.title'), sms.OK ? t('line.sms.ok', { n: sms.Segments, sender: sms.Sender }) : t('line.sms.ko') + ' ' + (sms.Problems || []).join(' · '),
+            `<code>${esc(sms.SHA256)}</code>`, `<div class="sms-text">${esc(sms.Text)}</div>`));
+    } else if (!m.Composed) items.push(checkItem(null, t('line.message.title'), t('line.message.none')));
     else if (!m.Provided) items.push(checkItem(null, t('line.message.title'), t('line.message.notProvided'), `<code>${esc(m.Expected)}</code>`));
     else items.push(checkItem(m.OK, t('line.message.title'), m.OK ? t('line.message.ok', { size: fmtBytes(m.Size) }) : t('line.message.ko') + ' ' + (m.Problems || []).join(' · '), `<code>${esc(m.SHA256)}</code>` + ((m.Pieces || []).length ? '<br>' + m.Pieces.map((p) => esc(p.Name) + ' (' + fmtBytes(p.Size) + ')').join(', ') : '')));
     const stellarAsked = !!(state.settings && state.settings.stellar);
@@ -554,7 +571,13 @@ function renderLine() {
                 : checkItem(null, t('line.renewal_message.title'), t('line.message.notProvided'), `<code>${esc(nm.Expected)}</code>`));
         }
         let text, title = t('line.' + kind + '.title');
-        if (kind === 'emission' || kind === 'renewal_emission') text = t('line.emission.text', { date: fmtDate(f.submitted_at) });
+        if (sms && kind === 'emission') text = sms.Composed ? t('line.sms_emission.text', { date: fmtDate(f.submitted_at) }) : t('line.sms_emission.none');
+        else if (sms && (kind === 'delivery' || kind === 'correction')) {
+            title = t('line.sms_' + kind + '.title');
+            const said = f.carrier_status ? ' (' + f.carrier_status + ')' : '';
+            text = f.status_at ? t('line.sms_' + kind + '.text', { status: statusLabel(f.delivery_status) + said, date: fmtDate(f.status_at) })
+                : t('line.sms_delivery.nodate', { status: statusLabel(f.delivery_status) + said });
+        } else if (kind === 'emission' || kind === 'renewal_emission') text = t('line.emission.text', { date: fmtDate(f.submitted_at) });
         else if (kind === 'correction') text = t('line.correction.text', { status: statusLabel(f.delivery_status), date: fmtDate(f.delivered_at) });
         else if (kind === 'secret_deposit') text = t('line.secret_deposit.text', { date: fmtDate(f.deposited_at), content: t('link.content.' + f.content), n: f.max_reads, until: fmtDate(f.expires_at) });
         else if (kind === 'secret_renewal') text = t('line.secret_renewal.text', { n: f.renewal_no, date: fmtDate(f.requested_at) });
@@ -649,8 +672,11 @@ function renderDossier() {
         return;
     }
     const m = d.message || {};
+    const first = d.sms
+        ? `<dt>${esc(t('line.sms.title'))}</dt><dd><code>${esc(d.sms.expected || '—')}</code>${d.sms.composed ? ` · ${esc(t('line.sms.segments', { n: d.sms.segments }))} <span class="${d.sms.ok ? 'ok' : 'ko'}">${d.sms.ok ? '✓' : '✗'}</span>` : ''}</dd>`
+        : `<dt>${esc(t('line.message.title'))}</dt><dd><code>${esc(m.hash || '—')}</code>${m.rebuilt ? ` · ${esc(m.source)} · ${esc(fmtBytes(m.size))} <span class="${m.ok ? 'ok' : 'ko'}">${m.ok ? '✓' : '✗'}</span>` : ''}</dd>`;
     $('line-dossier').innerHTML = `<dl class="facts">
-        <dt>${esc(t('line.message.title'))}</dt><dd><code>${esc(m.hash || '—')}</code>${m.rebuilt ? ` · ${esc(m.source)} · ${esc(fmtBytes(m.size))} <span class="${m.ok ? 'ok' : 'ko'}">${m.ok ? '✓' : '✗'}</span>` : ''}</dd>
+        ${first}
         ${(d.renewalMessages || []).map((x) => `<dt>${esc(t('line.renewal_message.title'))}</dt><dd>${esc(x.msId)} · <code>${esc(x.hash || '—')}</code>${x.rebuilt ? ` · ${esc(x.source)} · ${esc(fmtBytes(x.size))} <span class="${x.ok ? 'ok' : 'ko'}">${x.ok ? '✓' : '✗'}</span>` : ''}</dd>`).join('')}
         ${d.guide ? `<dt>GUIDE-TECHNIQUE.md</dt><dd><a class="link" id="dossier-guide">${esc(t('adv.openGuide'))}</a></dd>` : ''}
     </dl>`;
@@ -733,7 +759,7 @@ function renderStats() {
     const pct = (n) => st.total ? ' · ' + (100 * n / st.total).toFixed(1).replace('.', currentLang === 'fr' ? ',' : '.') + ' %' : '';
     $('stats-tiles').innerHTML = `
         <div class="tile"><div class="tile-n">${fmtNum(st.total)}</div><div class="tile-l">${esc(t('stats.total'))}</div></div>
-        <div class="tile ok"><div class="tile-n">${fmtNum(st.delivered)}</div><div class="tile-l">${esc(t('stats.delivered'))}${esc(pct(st.delivered))}</div></div>
+        <div class="tile ok"><div class="tile-n">${fmtNum(st.delivered)}</div><div class="tile-l">${esc(t(isSMS() ? 'stats.deliveredSMS' : 'stats.delivered'))}${esc(pct(st.delivered))}</div></div>
         <div class="tile ${st.notDelivered ? 'ko' : ''}"><div class="tile-n">${fmtNum(st.notDelivered)}</div><div class="tile-l">${esc(t('stats.notDelivered'))}${esc(pct(st.notDelivered))}</div></div>`;
     // A campaign of confidential codes: who read their link, as verified.
     const codes = state.outcome && state.outcome.report && state.outcome.report.Codes;
@@ -750,6 +776,7 @@ function renderStats() {
     $('stats-status').innerHTML = `<thead><tr><th>${esc(t('stats.byStatus'))}</th><th>${esc(t('stats.total'))}</th></tr></thead><tbody>` +
         (st.byStatus || []).map((x) => `<tr><td>${esc(x.status || '—')}</td><td>${fmtNum(x.count)}</td></tr>`).join('') + '</tbody>';
     const dom = (st.byDomain || []).slice(0, 12);
+    $('stats-domain').hidden = !dom.length; // a campaign sent by SMS has no mail domain
     $('stats-domain').innerHTML = `<thead><tr><th>${esc(t('stats.byDomain'))}</th><th>${esc(t('stats.delivered'))} / ${esc(t('stats.total'))}</th></tr></thead><tbody>` +
         dom.map((x) => `<tr><td>${esc(x.domain)}</td><td>${fmtNum(x.delivered)} / ${fmtNum(x.count)}</td></tr>`).join('') + '</tbody>';
     $('export-notdelivered').disabled = !st.notDelivered;
@@ -851,7 +878,7 @@ function printSheet(kind) {
     if (kind === 'line' && state.line) {
         const r = state.line, row = r.row || {};
         const tech = (r.leaves || []).map((l) => `<tr><td>${esc(t('adv.leaf.' + leafKind(l)))}</td><td class="mono">${esc(short(l.Hash, 24))}</td><td>${esc(l.Tree)} · ${l.Index}</td><td class="mono">${esc(short(l.Root, 24))}</td><td>${esc(l.TSATime || '—')}<br>${esc(l.TSASerial || '')}</td></tr>`).join('');
-        html = printHeader(t('print.title.line')) + `<h2>${esc(r.msId)}${row.recipient_email ? ' · ' + esc(row.recipient_email) : ''}</h2>` + printClone('line-verdict') + printClone('line-checks') +
+        html = printHeader(t('print.title.line')) + `<h2>${esc(r.msId)}${(row.recipient_email || row.recipient_phone) ? ' · ' + esc(row.recipient_email || row.recipient_phone) : ''}</h2>` + printClone('line-verdict') + printClone('line-checks') +
             `<h2>${esc(t('print.technical'))}</h2><table class="print-tech"><thead><tr><th>${esc(t('common.leaf'))}</th><th>${esc(t('leaf.hash'))}</th><th>${esc(t('leaf.tree'))} · ${esc(t('leaf.index'))}</th><th>${esc(t('leaf.root'))}</th><th>${esc(t('leaf.tsa'))}</th></tr></thead><tbody>${tech}</tbody></table>`;
     } else if (state.outcome || state.synth) {
         html = printHeader(state.outcome ? t('print.title.bundle') : t('print.title.synth')) + printClone('verdict') + printClone('checks') + printClone('problems') +

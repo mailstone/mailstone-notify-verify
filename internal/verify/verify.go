@@ -251,7 +251,10 @@ type Summary struct {
 	TreesByStage     map[string]int
 	Network          string
 	MessagesProvided bool
-	Horizon          string
+	// SMS: the campaign was sent by SMS (no message file: the text of each
+	// SMS is in preuve.csv).
+	SMS     bool
+	Horizon string
 }
 
 // Summary describes the deliverable without verifying anything.
@@ -262,6 +265,7 @@ func (w *Workspace) Summary() Summary {
 		return s
 	}
 	s.Campaign, s.Opening, s.Closing, s.MessagesProvided, s.Horizon = b.CampaignID(), b.Opening, b.Closing, b.Messages != nil, w.Horizon
+	s.SMS = b.SMS()
 	for _, t := range b.Trees {
 		if s.Network == "" && t.StellarNet != "" {
 			s.Network = t.StellarNet

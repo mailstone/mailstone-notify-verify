@@ -49,6 +49,9 @@ func FormatRules() (Rules, []LeafFormat) {
 		{Kind: "secret_deposit", Prefix: leafv.SecretDeposit, Fields: leafv.SecretDepositFields},
 		{Kind: "secret_reading", Prefix: leafv.SecretReading, Fields: leafv.SecretReadingFields},
 		{Kind: "close", Prefix: leafv.Close, Fields: leafv.CloseFields},
+		{Kind: "open", Prefix: leafv.SMSOpen, Fields: leafv.SMSOpenFields},
+		{Kind: "emission", Prefix: leafv.SMSEmission, Fields: leafv.SMSEmissionFields},
+		{Kind: "delivery", Prefix: leafv.SMSDelivery, Fields: leafv.SMSDeliveryFields},
 	}
 }
 
@@ -181,6 +184,19 @@ type MessageDossier struct {
 	Pieces  []pdfv.PieceRow `json:"pieces,omitempty"`
 }
 
+// SMSDossier is the text of a line sent by SMS: what was handed to the
+// carrier, its fingerprint and its segments, recounted.
+type SMSDossier struct {
+	Text     string `json:"text"`
+	Sender   string `json:"sender"`
+	SHA256   string `json:"sha256"`
+	Expected string `json:"expected"`
+	Segments int    `json:"segments"`
+	Stated   string `json:"stated"`
+	Composed bool   `json:"composed"`
+	OK       bool   `json:"ok"`
+}
+
 // LineDossier is the technical dossier of one line.
 type LineDossier struct {
 	Tool        string         `json:"tool"`
@@ -191,6 +207,8 @@ type LineDossier struct {
 	MsID        string         `json:"msId"`
 	Recipient   string         `json:"recipient"`
 	Message     MessageDossier `json:"message"`
+	// SMS is the text of the line, for a campaign sent by SMS.
+	SMS *SMSDossier `json:"sms,omitempty"`
 	// RenewalMessages are the messages that carried a renewed link.
 	RenewalMessages []MessageDossier `json:"renewalMessages,omitempty"`
 	Leaves          []LeafDossier    `json:"leaves"`
@@ -224,8 +242,13 @@ func (w *Workspace) LineDossier(ctx context.Context, msID string) (*LineDossier,
 		return nil, err
 	}
 	rules, _ := FormatRules()
+	format := b.Format()
 	d := &LineDossier{Tool: Tool, Version: Version, GeneratedAt: time.Now(), Bundle: w.Path, Campaign: b.CampaignID(), MsID: msID,
-		Recipient: target["recipient_email"], Rules: rules, Message: MessageDossier{Hash: target["message_hash"]}}
+		Recipient: target[format.Recipient], Rules: rules, Message: MessageDossier{Hash: target["message_hash"]}}
+	if format.SMS {
+		t := b.SMSTextOf(target)
+		d.SMS = &SMSDossier{Text: t.Text, Sender: target["sender"], SHA256: t.SHA256, Expected: t.Expected, Segments: t.Segments, Stated: t.Stated, Composed: t.Composed, OK: t.OK()}
+	}
 	if fsx.Exists(w.FS, "GUIDE-TECHNIQUE.md") {
 		d.Guide = "GUIDE-TECHNIQUE.md"
 	}
@@ -245,18 +268,12 @@ func (w *Workspace) LineDossier(ctx context.Context, msID string) (*LineDossier,
 		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "open", b.Opening.Prefix, b.Opening.Fields, b.Opening.Facts, b.Opening.LeafHash, b.Opening.Tree.Name, "0"))
 	}
 	facts := map[string]string(target)
-	d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "emission", leafv.Emission, leafv.EmissionFields, facts, target["emission_leaf"], target["emission_tree"], target["emission_index"]))
+	d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "emission", format.EmissionPrefix, format.EmissionFields, facts, target["emission_leaf"], target["emission_tree"], target["emission_index"]))
 	if target["delivery_leaf"] != "" {
-		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "delivery", leafv.Delivery, leafv.DeliveryFields, facts, target["delivery_leaf"], target["delivery_tree"], target["delivery_index"]))
+		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "delivery", format.DeliveryPrefix, format.DeliveryFields, facts, target["delivery_leaf"], target["delivery_tree"], target["delivery_index"]))
 	}
 	if target["correction_leaf"] != "" {
-		m := map[string]string{}
-		for k, v := range target {
-			m[k] = v
-		}
-		m["delivery_status"], m["smtp_code"], m["smtp_response"], m["delivered_at"], m["try_count"], m["provider_event_id"] =
-			target["correction_status"], target["correction_smtp_code"], target["correction_smtp_response"], target["correction_delivered_at"], target["correction_try_count"], target["correction_event_id"]
-		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "correction", leafv.Delivery, leafv.DeliveryFields, m, target["correction_leaf"], target["correction_tree"], target["correction_index"]))
+		d.Leaves = append(d.Leaves, w.leafDossier(ctx, msID, "correction", format.DeliveryPrefix, format.DeliveryFields, format.CorrectionFacts(target), target["correction_leaf"], target["correction_tree"], target["correction_index"]))
 	}
 	// The confidential link of the line: its deposit, the events of the
 	// reading journal, its renewals, in the order of codes.csv.
