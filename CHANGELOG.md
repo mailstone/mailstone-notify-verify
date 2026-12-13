@@ -4,6 +4,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+## [1.2.0] — 2026-12-13
+
 ### Ajouté
 
 - **Campagnes de codes et de documents confidentiels** : quand l'archive contient `codes.csv` et `codes.json`,
