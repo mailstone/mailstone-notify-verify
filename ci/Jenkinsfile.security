@@ -1,0 +1,225 @@
+// =============================================================================
+// MailStone Notify Verify — analyse nocturne des dépendances (A.5.21)
+// =============================================================================
+//   - Trivy FS épinglé (go.sum, mauvaises configurations, secrets) ;
+//   - govulncheck épinglé (vulnérabilités Go réellement atteignables), pour
+//     l'application de bureau Linux amd64 et Windows amd64, la commande
+//     msn-verify (incluse dans ./...) et la CLI Wails de construction
+//     (ci/wails-cli) ;
+//   - envoi des rapports au service de suivi des vulnérabilités.
+// govulncheck tourne dans l'image ci/Dockerfile : même branche de Go que
+// go.mod (dernière version corrective, comme release.yml avec
+// « check-latest ») et en-têtes GTK / WebKitGTK pour le code cgo de Linux.
+// macOS n'est pas analysé par govulncheck : le code Wails propre à darwin est
+// en cgo (Cocoa) et ne se charge pas depuis Linux ; le code de l'application et
+// les modules sont les mêmes que pour Linux et Windows, et Trivy lit go.sum.
+// Seule la branche main est analysée : c'est d'elle que partent les versions.
+//
+// Aucune adresse ni aucun identifiant n'est écrit ici. Variables à définir
+// dans Jenkins (nœud ou configuration du job) ; une variable absente fait
+// échouer le job :
+//   NOTIFY_VERIFY_GIT_URL          dépôt à cloner ;
+//   NOTIFY_VERIFY_GIT_CREDENTIALS  identifiant Jenkins du compte de lecture ;
+//   SCAN_REPORT_URL                adresse du service de suivi ;
+//   SCAN_REPORT_CREDENTIALS        identifiant Jenkins de la clé d'API (texte secret) ;
+//   SCAN_REPORT_PRODUCT            produit ;
+//   SCAN_REPORT_ENGAGEMENT         engagement.
+pipeline {
+  agent { label 'docker-agent' }
+
+  triggers {
+    cron('H(40-55) 1 * * *')
+  }
+
+  options {
+    buildDiscarder(logRotator(numToKeepStr: '30', artifactNumToKeepStr: '30'))
+    timestamps()
+    disableConcurrentBuilds()
+    timeout(time: 40, unit: 'MINUTES')
+    skipDefaultCheckout()
+  }
+
+  environment {
+    TRIVY_IMAGE     = 'ghcr.io/aquasecurity/trivy:0.75.0'
+    TRIVY_CACHE_VOL = 'trivy-cache-mailstone-notify-verify'
+    TRIVY_CACHE_DIR = '/trivy-cache'
+    GOVULNCHECK     = 'golang.org/x/vuln/cmd/govulncheck@v1.8.0'
+    GOMOD_VOL       = 'mailstone-notify-verify-gomod'
+    GOBUILD_VOL     = 'mailstone-notify-verify-gobuild'
+    BRANCH_TO_SCAN  = 'main'
+  }
+
+  stages {
+
+    stage('Checkout') {
+      steps {
+        deleteDir()
+        script {
+          ['NOTIFY_VERIFY_GIT_URL', 'NOTIFY_VERIFY_GIT_CREDENTIALS', 'SCAN_REPORT_URL', 'SCAN_REPORT_CREDENTIALS',
+           'SCAN_REPORT_PRODUCT', 'SCAN_REPORT_ENGAGEMENT'].each { v ->
+            if (!env.getProperty(v)) { error("Variable ${v} absente (nœud ou configuration du job)") }
+          }
+        }
+        checkout([$class: 'GitSCM',
+          branches: [[name: "*/${env.BRANCH_TO_SCAN}"]],
+          userRemoteConfigs: [[url: env.NOTIFY_VERIFY_GIT_URL, credentialsId: env.NOTIFY_VERIFY_GIT_CREDENTIALS]]
+        ])
+        script {
+          env.GO_VERSION = sh(script: "sed -n 's/^ARG GO_VERSION=//p' ci/Dockerfile", returnStdout: true).trim()
+          // Les binaires publiés prennent la dernière version corrective de la branche
+          // de la directive « go » (release.yml : go-version "1.26", check-latest) :
+          // l'image doit être sur la même branche (1.26.x), dans les deux modules.
+          def branche = { String v -> v.tokenize('.').take(2).join('.') }
+          ['go.mod', 'ci/wails-cli/go.mod'].each { f ->
+            def gomod = sh(script: "v=\$(sed -n 's/^toolchain go//p' ${f}); [ -n \"\$v\" ] || v=\$(sed -n 's/^go //p' ${f}); echo \"\$v\"", returnStdout: true).trim()
+            if (!env.GO_VERSION || branche(env.GO_VERSION) != branche(gomod)) {
+              error("ci/Dockerfile (Go ${env.GO_VERSION}) et ${f} (Go ${gomod}) divergent : l'analyse ne refléterait pas les binaires publiés")
+            }
+          }
+          env.CI_IMAGE = "mailstone-notify-verify-ci:${env.GO_VERSION}"
+          echo "Commit ${sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()}, Go ${env.GO_VERSION}"
+        }
+      }
+    }
+
+    stage('SCA - Trivy FS') {
+      steps {
+        sh '''
+          set -eux
+          rm -f trivy-fs.json trivy-fs.sarif
+          docker volume create "$TRIVY_CACHE_VOL" >/dev/null 2>&1 || true
+          docker run --rm "$TRIVY_IMAGE" version
+
+          for fmt in json sarif; do
+            docker run --rm \
+              -v "$PWD:/src:ro" -w /src \
+              -v "$TRIVY_CACHE_VOL:$TRIVY_CACHE_DIR" \
+              -e TRIVY_CACHE_DIR="$TRIVY_CACHE_DIR" \
+              "$TRIVY_IMAGE" \
+              fs --scanners vuln,misconfig,secret \
+              --exit-code 0 --skip-dirs .git --skip-dirs build/bin \
+              --format "$fmt" . > "trivy-fs.$fmt"
+          done
+
+          test -s trivy-fs.json
+          test -s trivy-fs.sarif
+          sed -i -e 's|"uri": "/src/|"uri": "|g' -e 's|"uri": "file:///src/|"uri": "|g' trivy-fs.sarif
+        '''
+        archiveArtifacts artifacts: 'trivy-fs.json,trivy-fs.sarif', fingerprint: true
+      }
+    }
+
+    stage('Image d\'analyse') {
+      steps {
+        sh 'docker build -t ${CI_IMAGE} ci/'
+      }
+    }
+
+    stage('SCA - govulncheck (Go reachability)') {
+      steps {
+        script {
+          docker.image(env.CI_IMAGE).inside("-u root:root -v ${env.GOMOD_VOL}:/root/go/pkg/mod -v ${env.GOBUILD_VOL}:/root/.cache/go-build") {
+            try {
+              // L'installation doit réussir, sinon l'étape échoue (pas de rapport vide « vert sans analyse »).
+              sh '''
+                set -eux
+                rm -f govulncheck-*.txt govulncheck-*.json
+                go version
+                go install "$GOVULNCHECK"
+                GV=$(go env GOPATH)/bin/govulncheck
+                # Linux amd64 : étiquettes de « wails build » (desktop, production) et du Makefile (webkit2_41).
+                LINUX="env GOOS=linux GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-linux-gnu-gcc PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig"
+                $LINUX $GV -tags desktop,production,webkit2_41 ./...                > govulncheck-linux.txt  2>&1 || true
+                $LINUX $GV -tags desktop,production,webkit2_41 -format json ./...   > govulncheck-linux.json 2>/dev/null || true
+                # Windows amd64 : compilé depuis Linux sans cgo (release.yml).
+                WIN="env GOOS=windows GOARCH=amd64 CGO_ENABLED=0"
+                $WIN $GV -tags desktop,production ./...                > govulncheck-windows.txt  2>&1 || true
+                $WIN $GV -tags desktop,production -format json ./...   > govulncheck-windows.json 2>/dev/null || true
+                # CLI Wails de construction : paquet compilé par le Makefile, versions de ci/wails-cli/go.mod.
+                $GV -C ci/wails-cli github.com/wailsapp/wails/v2/cmd/wails              > govulncheck-wails-cli.txt  2>&1 || true
+                $GV -C ci/wails-cli -format json github.com/wailsapp/wails/v2/cmd/wails > govulncheck-wails-cli.json 2>/dev/null || true
+                ls -lah govulncheck-*
+              '''
+            } finally {
+              sh 'chown -R $(stat -c %u:%g go.mod) . || true'
+            }
+          }
+          archiveArtifacts artifacts: 'govulncheck-*.txt,govulncheck-*.json', allowEmptyArchive: true, fingerprint: true
+          // Un rapport sans résultat d'analyse (erreur de chargement des paquets) fait échouer l'étape.
+          sh '''
+            set -eu
+            for f in govulncheck-linux.txt govulncheck-windows.txt govulncheck-wails-cli.txt; do
+              grep -qE "^(=== Symbol Results ===|No vulnerabilities found\\.)" "$f" || { cat "$f"; echo "govulncheck: analyse non aboutie ($f)"; exit 1; }
+            done
+          '''
+          // UNSTABLE si une vulnérabilité atteignable n'est pas dans ALLOW
+          // (ALLOW = acceptations de risque, justification tenue avec le constat).
+          def offenders = sh(returnStdout: true, script: '''
+            set +e
+            ALLOW=" "
+            for f in govulncheck-*.txt; do
+              [ -f "$f" ] || continue
+              cible=$(basename "$f" .txt | sed "s/^govulncheck-//")
+              reachable=$(grep -E "^Vulnerability #" "$f" | grep -oE "GO-[0-9]{4}-[0-9]+" | sort -u)
+              rem=""
+              for id in $reachable; do
+                case "$ALLOW" in *" $id "*) : ;; *) rem="$rem $id" ;; esac
+              done
+              [ -n "$rem" ] && printf "  %s:%s\\n" "$cible" "$rem"
+            done
+            exit 0
+          ''').trim()
+          if (offenders) {
+            echo "govulncheck: REACHABLE (non-allowlisted) vulnerabilities found:\n${offenders}"
+            unstable('govulncheck found reachable vulnerabilities not in the allowlist (see govulncheck-*.txt)')
+          } else {
+            echo 'govulncheck: no reachable vulnerabilities outside the allowlist.'
+          }
+        }
+      }
+    }
+
+    stage('Publish findings') {
+      steps {
+        recordIssues(
+          enabledForFailure: true,
+          tools: [sarif(pattern: 'trivy-fs.sarif', id: 'trivy-fs', name: 'Trivy FS')]
+        )
+      }
+    }
+
+    stage('Upload scan reports') {
+      steps {
+        withCredentials([string(credentialsId: env.SCAN_REPORT_CREDENTIALS, variable: 'REPORT_API_KEY')]) {
+          sh '''
+            set -eu
+            upload() {
+              curl -sS --fail-with-body -X POST "${SCAN_REPORT_URL}/api/v2/reimport-scan/" \
+                -H "Authorization: Token ${REPORT_API_KEY}" \
+                -F "scan_type=$2" \
+                -F "file=@$1" \
+                -F "product_name=${SCAN_REPORT_PRODUCT}" \
+                -F "product_type_name=Research and Development" \
+                -F "engagement_name=${SCAN_REPORT_ENGAGEMENT}" \
+                -F "test_title=$3" \
+                -F "auto_create_context=true" \
+                -F "active=true" \
+                -F "verified=false" \
+                -F "do_not_reactivate=true" \
+                -F "close_old_findings=true" \
+                -F "branch_tag=${BRANCH_TO_SCAN}" \
+                -F "commit_hash=$(git rev-parse HEAD)"
+              echo
+            }
+            upload trivy-fs.json "Trivy Scan" trivy-fs
+            for cible in linux windows wails-cli; do
+              f="govulncheck-$cible.json"
+              [ -s "$f" ] || { echo "govulncheck upload: $f vide, ignoré"; continue; }
+              upload "$f" "Govulncheck Scanner V2" "govulncheck-$cible"
+            done
+          '''
+        }
+      }
+    }
+  }
+}
