@@ -4,6 +4,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+## [1.2.1] — 2026-12-30
+
+### Ajouté
+
+- **Groupe de production de MOA Network intégré à l'outil** : la clé publique du groupe `secret-notify-prod`
+  (empreinte SHA-256 `b2d5c4af1bf10d18eb50a0c6610a5aa6d6a0ef3ba1c047845203b16a065b9376`) est désormais reconnue
+  sans réglage. Une archive dont les codes ont été créés par ce groupe n'est plus déclarée non conforme pour ce
+  motif ; le résumé, l'application et le procès-verbal nomment le groupe et disent que sa clé est intégrée à
+  l'outil. `--moa-group-keys` et le réglage « Clés de groupe supplémentaires » restent réservés aux groupes d'essai.
+
 ## [1.2.0] — 2026-12-13
 
 ### Ajouté

@@ -20,10 +20,15 @@ type Group struct {
 
 // The groups built in the tool. An attestation proves that a group produced
 // a code; it proves that MOA Network did only when the key of that group is
-// one of these. The key of the production group is written here once the
-// group is created (it does not exist before its ceremony): until then the
-// list is empty and only the keys the operator gives are accepted.
-var builtin = []Group{}
+// one of these. A key is the one every carrier of the group publishes
+// (group_public_key of its /v1/info); it changes only if the group is created
+// again, never when carriers join or leave it.
+var builtin = []Group{
+	{
+		Name: "secret-notify-prod",
+		Key:  "9672264eaa4d94efdca2b230f6cb25a91aac1a3a716b827bfd221433c7b7e33e70544ae875a6989c9a72d522cc803fe3096b3ea9f0aa1557c7ef12df623dada7713e7a9d9738bf4b5882e753b7185967efd18ad8e9e7f588a84b7e87c4a8c70f",
+	},
+}
 
 var (
 	groupsMu sync.RWMutex
@@ -82,6 +87,13 @@ func AddGroups(data []byte) error {
 		}
 	}
 	return nil
+}
+
+// ResetGroups trusts the built-in groups only (tests).
+func ResetGroups() {
+	groupsMu.Lock()
+	defer groupsMu.Unlock()
+	groups = index(builtin)
 }
 
 // SetGroups replaces the trusted groups (tests).
