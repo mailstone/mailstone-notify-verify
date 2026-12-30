@@ -612,7 +612,7 @@ func TestGroupOfTheNetwork(t *testing.T) {
 
 	// The same key, built in the tool.
 	moav.SetGroups(moav.Group{Name: "production", Key: strings.ToUpper(b.GroupKey)})
-	t.Cleanup(func() { moav.SetGroups() })
+	t.Cleanup(moav.ResetGroups)
 	res = verifySynthetic(t, b.Dir)
 	c = res.Report.Codes
 	if !res.OK() || !c.GroupKnown || c.GroupAdded || c.GroupName != "production" {

@@ -1,7 +1,9 @@
 package moav
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +66,29 @@ func TestVerifyAttestationOfATestGroup(t *testing.T) {
 		if !<-done {
 			t.Fatal("refused when checked in parallel")
 		}
+	}
+}
+
+// The production group of MOA Network is built in: its key is known without
+// any file from the operator, under its name, and it is the key whose
+// fingerprint the reports print.
+func TestProductionGroupIsBuiltIn(t *testing.T) {
+	const fingerprint = "b2d5c4af1bf10d18eb50a0c6610a5aa6d6a0ef3ba1c047845203b16a065b9376"
+	if len(builtin) != 1 {
+		t.Fatalf("built-in groups: %d", len(builtin))
+	}
+	raw, err := hex.DecodeString(builtin[0].Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sha256.Sum256(raw); hex.EncodeToString(got[:]) != fingerprint {
+		t.Fatalf("fingerprint of the built-in key: %x", got)
+	}
+	g, ok := Known(strings.ToUpper(builtin[0].Key))
+	if !ok || g.Added || g.Name != "secret-notify-prod" {
+		t.Fatalf("production group: %+v %v", g, ok)
+	}
+	if _, ok := Known("97ddba66414264871a72fe91b23a7fdbcca5b2c3e254695f22fc0abbe9713b4b0497bf9dfd3b30c91f77d1ce4a42919c0e517defb3e9f0d9ad152e45a423eef24cf6cde6b7f8e4592cfb859040477d1ac234707b724f5cf124f76e4d22f03411"); ok {
+		t.Fatal("a test group is known without being given")
 	}
 }
