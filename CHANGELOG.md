@@ -4,6 +4,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+## [1.2.1] — 2026-12-30
+
 ### Ajouté
 
 - **Groupe de production de MOA Network intégré à l'outil** : la clé publique du groupe `secret-notify-prod`
