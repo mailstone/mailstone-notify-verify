@@ -4,6 +4,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+## [1.3.0] — 2026-12-31
+
 ### Ajouté
 
 - **Liste d'opposition d'une campagne par SMS** : quand le journal de campagne dit quelle liste d'opposition du
