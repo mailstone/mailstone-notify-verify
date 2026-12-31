@@ -75,8 +75,11 @@ type BundleDoc struct {
 	MessagesChecked bool
 	// SMS: the campaign was sent by SMS; Texts counts the lines that carry a
 	// text, TextsOK those whose text is the one their emission leaf seals.
-	SMS                                              bool
-	Texts, TextsOK                                   int
+	SMS            bool
+	Texts, TextsOK int
+	// OptOuts: what was found of the opposition list of the carrier (nil:
+	// nothing tells of one).
+	OptOuts                                          *OptOuts
 	Messages, MessagesOK, MessagesKO, MessagesAbsent int
 	ReceivedChecked, ReceivedOK                      bool
 	// OriginalSHA256: the fingerprint of the customer's original file, when
@@ -334,6 +337,24 @@ func WriteBundle(path string, b BundleDoc) error {
 	d.group("Messages et destinataires")
 	if b.SMS {
 		d.check(state(b.Texts == b.TextsOK), "Textes des SMS", "empreinte du texte = text_hash, segments recomptés, émetteur", nil, num(b.Texts, b.TextsOK))
+		if o := b.OptOuts; o != nil {
+			ok := o.Lines
+			if !o.OK {
+				ok = 0
+			}
+			var more []detail
+			method := "lignes écartées avant l'envoi, recoupées entre le journal de campagne, preuve.csv et oppositions.csv"
+			switch {
+			case !o.Event:
+				method = "lignes écartées avant l'envoi, prouvées par leurs feuilles ; le journal de cette campagne ne nomme pas la liste lue"
+			case !o.Listed:
+				more = []detail{{text: "Le prestataire SMS " + o.Carrier + " ne tient pas de liste d'opposition (journal de campagne)."}}
+			default:
+				more = []detail{{text: "Liste du prestataire SMS " + o.Carrier + " lue le " + o.ReadAt + " : " + q(o.Numbers, "numéro", "numéros") + "."},
+					{text: "SHA-256 de la liste : " + o.ListSHA256, mono: true}}
+			}
+			d.check(state(o.OK), "Liste d'opposition", method, more, num(o.Lines, ok))
+		}
 	} else if b.MessagesChecked {
 		d.check(state(b.MessagesKO+b.MessagesAbsent == 0), "Messages", "reconstitués octet pour octet, empreinte = message_hash, destinataire, pièces", nil,
 			[3]string{n(b.Messages), n(b.MessagesOK), n(b.MessagesKO + b.MessagesAbsent)})
@@ -1072,6 +1093,16 @@ func (d *doc) font(style string, size float64, c [3]int) {
 
 // q writes a count with its noun: the singular under two, as French has it
 // ("0 tentative refusée", "1 lien lu", "2 liens lus").
+// OptOuts is what the verification found of the opposition list of the
+// carrier of a campaign sent by SMS. Event: the journal tells which list was
+// read; Listed: the carrier keeps one; Lines: the lines set aside for it.
+type OptOuts struct {
+	Event, Listed               bool
+	Carrier, ReadAt, ListSHA256 string
+	Numbers, Lines              int
+	OK                          bool
+}
+
 func q(i int, one, many string) string {
 	if i < 2 {
 		return n(i) + " " + one

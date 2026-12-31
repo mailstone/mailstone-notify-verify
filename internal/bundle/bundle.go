@@ -127,6 +127,9 @@ type Report struct {
 	// segments it states.
 	SMS            bool
 	Texts, TextsOK int
+	// OptOuts is what the verification of the opposition found, for a
+	// campaign sent by SMS (nil: nothing tells of an opposition list).
+	OptOuts *OptOutReport
 	// Corrections counts the lines whose outcome was corrected by a later
 	// event (a refusal then a delivery, both sealed).
 	Corrections int
@@ -482,6 +485,7 @@ func (b *Bundle) Verify(ctx context.Context, withStellar bool, horizon string, p
 	}
 	b.checkCodes(rep, messageHash, renewalHash)
 	b.checkCampaignJournal(rep)
+	b.checkOptOuts(rep)
 	names := make([]string, 0, len(b.Trees))
 	for n := range b.Trees {
 		names = append(names, n)

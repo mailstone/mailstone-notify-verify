@@ -63,6 +63,9 @@ func (r *BundleResult) DefaultProcesVerbalName() string {
 
 func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 	var out []string
+	if o := rep.OptOuts; o != nil {
+		out = append(out, optOutLines(o)...)
+	}
 	if rep.SMS {
 		out = append(out, fmt.Sprintf("textes   %d SMS · %d dont le texte est celui de la feuille d'émission (empreinte, segments, émetteur) · %d non conformes", rep.Texts, rep.TextsOK, rep.Texts-rep.TextsOK))
 	} else if rep.MessagesChecked {
@@ -194,12 +197,38 @@ func bundleSummary(rep *bundle.Report, withStellar bool) []string {
 	return out
 }
 
+// optOutLines says what was found of the opposition list of the carrier.
+func optOutLines(o *bundle.OptOutReport) []string {
+	state := "conformes"
+	if !o.OK {
+		state = "NON CONFORMES"
+	}
+	switch {
+	case !o.Event:
+		return []string{fmt.Sprintf("opposit. %d lignes écartées pour opposition, prouvées par leurs feuilles (campagne préparée avant que le journal nomme la liste lue)", o.Proven)}
+	case !o.Listed:
+		return []string{fmt.Sprintf("opposit. le prestataire SMS %s ne tient pas de liste d'opposition (journal de campagne) · %s", o.Carrier, state)}
+	}
+	return []string{
+		fmt.Sprintf("opposit. %d lignes écartées pour opposition · journal, preuve.csv et %s %s", o.Proven, bundle.OptOutsFile, state),
+		fmt.Sprintf("  · liste du prestataire SMS %s lue le %s : %d numéros, empreinte SHA-256 %s", o.Carrier, o.ReadAt, o.Numbers, o.ListSHA256),
+	}
+}
+
+// optOutDoc gives the same to the procès-verbal.
+func optOutDoc(o *bundle.OptOutReport) *pdfv.OptOuts {
+	if o == nil {
+		return nil
+	}
+	return &pdfv.OptOuts{Event: o.Event, Listed: o.Listed, Carrier: o.Carrier, ReadAt: o.ReadAt, ListSHA256: o.ListSHA256, Numbers: o.Numbers, Lines: o.Proven, OK: o.OK}
+}
+
 func bundleDoc(b *bundle.Bundle, rep *bundle.Report, files []bundle.FileHash, exec pdfv.Execution) pdfv.BundleDoc {
 	doc := pdfv.BundleDoc{Campaign: b.CampaignID(), Exec: exec,
 		Lines: rep.Lines, LinesOK: rep.LinesOK, LinesKO: rep.LinesKO, Trees: rep.Trees, TreesOK: rep.TreesOK, TreesKO: rep.TreesKO,
 		Tokens: rep.Tokens, TokensOK: rep.TokensOK, TokensKO: rep.TokensKO, TokensUntrusted: rep.TokensUntrusted, UntrustedSigners: rep.UntrustedSigners, Stellar: rep.Stellar, StellarOK: rep.StellarOK,
 		ClosingChecked: b.Closing != nil, ClosingOK: rep.ClosingOK, Problems: rep.Problems, OK: rep.OK(),
-		SMS: rep.SMS, Texts: rep.Texts, TextsOK: rep.TextsOK,
+		SMS: rep.SMS, Texts: rep.Texts, TextsOK: rep.TextsOK, OptOuts: optOutDoc(rep.OptOuts),
 		MessagesChecked: rep.MessagesChecked, Messages: rep.Messages, MessagesOK: rep.MessagesOK, MessagesKO: rep.MessagesKO, MessagesAbsent: rep.MessagesAbsent,
 		ReceivedChecked: rep.ReceivedChecked, ReceivedOK: rep.ReceivedOK, OriginalSHA256: rep.OriginalSHA256,
 		ResultChecked: rep.ResultChecked, ResultOK: rep.ResultOK, ResultRows: rep.ResultRows, Corrections: rep.Corrections, TokenOrderOK: rep.TokenOrderOK}

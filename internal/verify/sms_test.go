@@ -182,3 +182,77 @@ func firstRunes(s string) string {
 	}
 	return string(r)
 }
+
+// The lines set aside for opposition are checked three ways: the journal
+// tells which list was read, their leaves bear the reason, oppositions.csv
+// lists them. A file that says otherwise is refused.
+func TestSMSOptOutsAreCheckedAgainstTheJournalAndTheProof(t *testing.T) {
+	b := buildSMS(t, testbundle.SMSOptions{OptOuts: true})
+	ctx := context.Background()
+	verify := func() *BundleResult {
+		t.Helper()
+		w, err := Open(ctx, b.Dir, OpenOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := w.VerifyBundle(ctx, Options{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := verify()
+	o := res.Report.OptOuts
+	if !res.OK() || o == nil || !o.OK || !o.Event || !o.Listed || !o.File || o.Stated != 1 || o.Proven != 1 || o.FileRows != 1 || o.Numbers != 2 ||
+		o.Carrier != "essai" || len(o.ListSHA256) != 64 || res.Report.JournalEvents != 4 || res.Report.JournalEventsOK != 4 {
+		t.Fatalf("opposition %+v, problems %v", o, res.Report.Problems)
+	}
+	summary := strings.Join(res.Summary, "\n")
+	if !strings.Contains(summary, "opposit. 1 lignes écartées pour opposition") || !strings.Contains(summary, "2 numéros, empreinte SHA-256 "+o.ListSHA256) {
+		t.Fatalf("summary:\n%s", summary)
+	}
+	if err := res.WriteProcesVerbal(filepath.Join(t.TempDir(), "pv.pdf")); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(b.Dir, bundle.OptOutsFile)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, forged := range map[string]string{
+		"another number":  strings.Replace(string(good), "+33639980007", "+33639980008", 1),
+		"a line too many": string(good) + "1;" + b.Lines[0].MsID + ";+33639980001;D-0001;numéro sur la liste d'opposition de l'opérateur\n",
+		"no line":         strings.SplitAfter(string(good), "\n")[0],
+	} {
+		if err := os.WriteFile(path, []byte(forged), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if res := verify(); res.OK() || res.Report.OptOuts == nil || res.Report.OptOuts.OK {
+			t.Errorf("%s: the bundle is still compliant", name)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if res := verify(); res.OK() || !strings.Contains(strings.Join(res.Report.Problems, "\n"), bundle.OptOutsFile+" is missing") {
+		t.Errorf("file removed: %v", res.Report.Problems)
+	}
+}
+
+// A campaign sent by SMS prepared before the journal told of the opposition
+// list stays compliant: nothing is asked of it.
+func TestSMSBundleWithoutOptOutEventIsUntouched(t *testing.T) {
+	b := buildSMS(t, testbundle.SMSOptions{})
+	w, err := Open(context.Background(), b.Dir, OpenOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := w.VerifyBundle(context.Background(), Options{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK() || res.Report.OptOuts != nil {
+		t.Fatalf("opposition %+v, problems %v", res.Report.OptOuts, res.Report.Problems)
+	}
+}

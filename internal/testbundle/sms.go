@@ -16,7 +16,11 @@ type SMSOptions struct {
 	// then is delivered, in a later tree.
 	Correction bool
 	Unclosed   bool
-	Now        time.Time
+	// OptOuts: a seventh line is set aside because its number is on the
+	// opposition list of the carrier; the campaign has its journal, which
+	// tells which list was read, and oppositions.csv.
+	OptOuts bool
+	Now     time.Time
 }
 
 const smsProofHeader = "ms_id;campaign_id;recipient_phone;customer_ref;text;text_hash;segments;sender;submitted_at;carrier;carrier_ref;carrier_response;emission_leaf;emission_tree;emission_index;delivery_status;carrier_status;status_at;delivery_leaf;delivery_tree;delivery_index;correction_status;correction_carrier_status;correction_status_at;correction_leaf;correction_tree;correction_index"
@@ -48,6 +52,9 @@ func BuildSMS(dir string, opts SMSOptions) (*Bundle, error) {
 		{"+33639980004", "06.39.98.00.04", "D-0004", "David", "rejected", "", "refused: number refused by the carrier"},
 		{"01 99 00 00 05", "01 99 00 00 05", "D-0005", "Emma", "not_sent", "", "rejected before sending: numéro de mobile invalide"},
 		{"+33639980006", "0639980006", "D-0006", "Félix", "delivered", "DELIVRD", ""},
+	}
+	if opts.OptOuts {
+		lines = append(lines, line{"+33639980007", "06 39 98 00 07", "D-0007", "Gilles", "not_sent", "", "rejected before sending: numéro sur la liste d'opposition de l'opérateur"})
 	}
 	var input bytes.Buffer
 	input.WriteString("mobile;reference;prenom\n")
@@ -123,6 +130,43 @@ func BuildSMS(dir string, opts SMSOptions) (*Bundle, error) {
 		return nil, err
 	}
 	trees := []*tree{open, emission, delivery}
+	var journalCSV, optOutsCSV []byte
+	if opts.OptOuts {
+		// The journal of the campaign: the reading of the opposition list,
+		// then what was asked of the campaign.
+		jt := &tree{name: "journal-1", stage: "journal", seq: 1}
+		jt.link(open)
+		var journal bytes.Buffer
+		journal.WriteString(journalHeader + "\n")
+		jcols := strings.Split(journalHeader, ";")
+		list := sha([]byte("+33639980007\n+33639980099\n"))
+		prev := ""
+		for i, e := range [][4]string{
+			{"sms_optout_list", "service", "done", "adapter=essai; carrier=" + carrier + "; lines_set_aside=1; list=read; list_sha256=" + list + "; numbers=2; read_at=" + stamp(t0)},
+			{"prepare", "alice", "done", "line_count=" + strconv.Itoa(len(lines))}, {"start", "alice", "done", "force=false"},
+			{"status", "service", "done", "status=sent"}} {
+			row := map[string]string{"campaign_id": campaign, "seq": strconv.Itoa(i + 1), "prev_leaf": prev, "event": e[0], "actor": e[1],
+				"at": stamp(t0.Add(time.Duration(i+1) * time.Second)), "outcome": e[2], "detail": e[3]}
+			row["leaf"] = leafv.FromMap(leafv.CampaignEvent, leafv.CampaignEventFields, row)
+			row["tree"], row["index"] = jt.name, strconv.Itoa(len(jt.leaves))
+			jt.leaves = append(jt.leaves, row["leaf"])
+			prev = row["leaf"]
+			vals := make([]string, len(jcols))
+			for k, c := range jcols {
+				vals[k] = row[c]
+				if strings.Contains(vals[k], ";") {
+					vals[k] = `"` + vals[k] + `"` // as a CSV writer quotes it
+				}
+			}
+			journal.WriteString(strings.Join(vals, ";") + "\n")
+		}
+		if err := b.anchor(jt, t0.Add(40*time.Minute)); err != nil {
+			return nil, err
+		}
+		trees = append(trees, jt)
+		journalCSV = journal.Bytes()
+		optOutsCSV = []byte("ligne;ms_id;numero;reference;motif\n7;" + b.Lines[6].MsID + ";+33639980007;D-0007;numéro sur la liste d'opposition de l'opérateur\n")
+	}
 	if opts.Correction {
 		row := rows[2]
 		later := &tree{name: "delivery-2", stage: "delivery", seq: 2}
@@ -193,6 +237,13 @@ func BuildSMS(dir string, opts SMSOptions) (*Bundle, error) {
 	for name, data := range map[string][]byte{"preuve.csv": proof.Bytes(), "resultat.csv": result.Bytes(), "trees.csv": treesCSV.Bytes(), "rapport.pdf": report, "GUIDE-TECHNIQUE.md": guide} {
 		if err := write(dir, name, data); err != nil {
 			return nil, err
+		}
+	}
+	if opts.OptOuts {
+		for name, data := range map[string][]byte{"journal-campagne.csv": journalCSV, "oppositions.csv": optOutsCSV} {
+			if err := write(dir, name, data); err != nil {
+				return nil, err
+			}
 		}
 	}
 	for _, t := range trees {

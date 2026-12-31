@@ -4,6 +4,16 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) ; nu
 
 ## [Non publié]
 
+### Ajouté
+
+- **Liste d'opposition d'une campagne par SMS** : quand le journal de campagne dit quelle liste d'opposition du
+  prestataire SMS a été lue (événement `sms_optout_list`), l'outil recoupe trois éléments : le nombre de lignes
+  écartées que l'événement annonce, les lignes de `preuve.csv` dont les feuilles portent ce motif, et le fichier
+  `oppositions.csv` de l'archive. Un numéro, un motif ou un nombre de lignes qui diffère, un fichier absent ou en
+  trop rendent l'archive non conforme. Le résumé et le procès-verbal donnent le prestataire, la date de lecture de
+  la liste, son nombre de numéros et son empreinte. Une archive produite avant cet événement reste vérifiée comme
+  avant.
+
 ## [1.2.1] — 2026-12-30
 
 ### Ajouté
